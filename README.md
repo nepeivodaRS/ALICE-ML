@@ -64,7 +64,11 @@ sim/ml_dataset $PP_HARD_FILE $PP_SOFT_FILE $ALICE_ML_DATA/ml_dataset20.root 20
 root -l -b -q -e 'gSystem->Load("sim/libRootEvent.so");' -e '.L macros/data_quality.cc' \
      -e 'data_quality("'$PP_HARD_FILE'", "'$PP_SOFT_FILE'", "output")'
 
-# 4. ML
+# 4. LEGO event displays: jets in the hard event alone and with N = 20, 60, 100 soft events
+#    (needs FASTJET_PREFIX; optional PLOT_HELPERS = folder with plotFuncs.h)
+macros/run_jet_lego.sh auto            # or a list of hard-event indices: macros/run_jet_lego.sh 63,352
+
+# 5. ML
 python ml/bdt_residual.py --input ml_dataset20.root
 python ml/train_vae.py    --input ml_dataset20.root
 
