@@ -68,8 +68,9 @@ Goal (from `Presentations/local-presentation-any.pdf`): model the jet response, 
 |---|---|---|
 | `data_quality.cc` | **hard vs soft particle QA**: per-event normalised pT, eta, phi and multiplicity distributions of charged particles, hard (blue) and soft (red) side by side | `event_quality_1..4.png` (pT, eta, phi, multiplicity) |
 | `alice_detec.C` | **3D event display (TEve)**: charged particles with |eta| < 0.9 as helices in B = 0.5 T, hard particles red, soft yellow; cones for the pp jet and the matched mixed jet | interactive; `pp_simulations/detector.png` is a screenshot |
+| `jet_lego.C` (+ `run_jet_lego.sh`) | **LEGO event displays** (eta, phi, summed pT per 0.1 x 0.1 cell) of anti-kT R = 0.4 jets: hard event alone and with the N = 20, 60, 100 soft events that `ml_dataset.cc` embeds for it (same bookkeeping, checked against `ml_dataset{20,60,100}.root`). One colour per truth jet; embedded jets keep the colour of the truth jet they match (DeltaR < 0.2), soft constituents in a lighter shade; grey = other hard particles, light grey = UE. `auto` picks a dijet, a three-jet and a high-pT event | `output/jet_lego/jet_lego_ev<i>_{truth,N20,N60,N100,overview}.{pdf,png}`, `jet_lego_summary.txt` |
 
-These two macros are the scripts that plot the soft and hard parts. The jet-level split (pp jet pT vs soft pT inside the cone, and the residuals) is plotted by `ml/bdt_residual.py`.
+The first two macros are the scripts that plot the soft and hard parts. The jet-level split (pp jet pT vs soft pT inside the cone, and the residuals) is plotted by `ml/bdt_residual.py`.
 
 ### slurm/
 
