@@ -1,17 +1,30 @@
-import uproot
+"""Two-stage model: VAE regressor of PbPbtruth, then an MLP on the VAE latent means.
+
+Inputs : pt_jet, pt_leading, pt_soft_sum, pt_soft_sum_R06 (see CODE_REVIEW.md, C3)
+Target : PbPbtruth
+Outputs: <outdir>/vae_model.pth, vae_training_history.csv, stage2_training_history.csv, PNGs
+
+Usage:
+  python ml/train_vae.py --input ml_dataset20.root [--max-entries 50000] [--epochs 1000]
+"""
+import config
 import torch
 import torch.nn as nn
 from sklearn.model_selection import train_test_split
 from scipy.stats import norm
 from sklearn.preprocessing import StandardScaler
-torch.manual_seed(42)
 import numpy as np
 import matplotlib.pyplot as plt
-file = uproot.open("/home/m26_an6685te/Downloads/pythia8317/examples/ml_dataset.root")
-tree = file["t"]
-data= tree.arrays(["pt_jet", "pt_leading", "pt_soft_sum","pt_soft_sum_R06", "ppTruth","PbPbtruth"],
-    library="np")
-from Models import SimpleMLP
+
+parser = config.make_parser(__doc__.splitlines()[0], default_input="ml_dataset.root")
+parser.add_argument("--epochs", type=int, default=1000, help="full-batch epochs, VAE")
+parser.add_argument("--stage2-epochs", type=int, default=1000, help="full-batch epochs, MLP on latent")
+args = parser.parse_args()
+outdir = config.prepare_outdir(args)
+torch.manual_seed(args.seed)
+
+data = config.load_tree(args, ["pt_jet", "pt_leading", "pt_soft_sum", "pt_soft_sum_R06", "ppTruth", "PbPbtruth"])
+from models import SimpleMLP
 #Defining the input and otput variables for the MLP model. I will use pt_jet, pt_leading, and avg_sums as input features and PbPbtruth as the target variable.
 X=np.column_stack([
     data["pt_jet"],
@@ -27,14 +40,14 @@ X_train, X_temp, y_train,y_temp,pp_train,pp_temp= train_test_split(
     y,
     pp_truth,
     test_size=0.20,
-    random_state=42
+    random_state=args.seed
 )
 X_val, X_test, y_val, y_test,pp_val,pp_truth_test =train_test_split(    
     X_temp,
     y_temp,
     pp_temp,
     test_size=0.25,
-    random_state=42
+    random_state=args.seed
 )
 scalar = StandardScaler()
 X_train = scalar.fit_transform(X_train)
@@ -51,13 +64,16 @@ y_test = torch.tensor(y_test, dtype=torch.float32).reshape(-1,1)
 
 
 ######### MODEL "2" VAE
-from Models import VAE, Encoder, Decoder, loss_function
+from models import VAE, Encoder, Decoder, loss_function
 device= torch.device("cuda" if torch.cuda.is_available() else "cpu")
 X_train = X_train.to(device)
 X_val = X_val.to(device)
 X_test = X_test.to(device)
+y_train = y_train.to(device)
+y_val = y_val.to(device)
+y_test = y_test.to(device)
 
-epochs = 1000
+epochs = args.epochs
 learning_rate= 0.01
 model = VAE().to(device)
 optimizer= torch.optim.Adam(model.parameters(), lr=learning_rate)
@@ -75,7 +91,8 @@ for epoch in range(epochs):
     total_loss += loss.item()
     avg_loss = total_loss/len(y_train)
     train_losses.append(avg_loss)
-    print(f"Epoch {epoch+1}, Losss:{avg_loss:.4f}")
+    if (epoch + 1) % 100 == 0:
+        print(f"VAE epoch {epoch+1}, loss per sample {avg_loss:.4f}")
 
     model.eval()
     with torch.no_grad():
@@ -86,7 +103,7 @@ for epoch in range(epochs):
         val_losses.append(val_loss.item() / len(y_val))
 
 
-torch.save(model.state_dict(), "vae_model.pth")
+torch.save(model.state_dict(), outdir / "vae_model.pth")
 
 
 import pandas as pd
@@ -99,10 +116,9 @@ training_history = pd.DataFrame({
 })
 
 # Display table
-print(training_history.to_string(index=False))
+print(training_history.tail().to_string(index=False))
 
-# Change the file name each time to prevent rewriting the file!
-training_history.to_csv("vae_training_history.csv", index=False)
+training_history.to_csv(outdir / "vae_training_history.csv", index=False)
 
 print("Training history saved!")
 
@@ -118,7 +134,10 @@ plt.ylabel("Loss per sample")
 plt.legend()
 plt.grid(True)
 plt.tight_layout()
-plt.show()
+plt.savefig(outdir / "vae_loss.png", dpi=150)
+if args.show:
+    plt.show()
+plt.close()
 
 ##### eval 1 ####
 # Evaluate VAE on test data
@@ -170,18 +189,22 @@ print("Interpolated samples shape:", interpolated_samples.shape)
 
 plt.figure(figsize=(9, 5))
 
-plt.plot(interpolated_samples[:, 0], marker='o', label='pt_jet')
-plt.plot(interpolated_samples[:, 1], marker='o', label='pt_leading')
-plt.plot(interpolated_samples[:, 2], marker='o', label='pt_soft_sum')
+# The decoder output feeds outputlayer; it is trained only through the PbPbtruth loss,
+# so its components are not reconstructed input features.
+for k in range(interpolated_samples.shape[1]):
+    plt.plot(interpolated_samples[:, k], marker='o', label=f'decoder output {k}')
 
 plt.xlabel("Interpolation step")
-plt.ylabel("Standardized feature value")
+plt.ylabel("Decoder output")
 plt.title("VAE Latent Space Interpolation")
 plt.xticks(range(10))
 plt.legend()
 plt.grid(True)
 plt.tight_layout()
-plt.show()
+plt.savefig(outdir / "vae_latent_interpolation.png", dpi=150)
+if args.show:
+    plt.show()
+plt.close()
 
 ####### STAGE 2 VAE #########
 
@@ -203,7 +226,7 @@ criterion = nn.MSELoss()
 optimizer_reg = torch.optim.Adam(regression_model.parameters(),lr=0.01)
 train_losses = []
 val_losses = []
-num_epochs = 1000
+num_epochs = args.stage2_epochs
 for epoch in range(num_epochs):
     regression_model.train()
     predictions = regression_model(mu_train)
@@ -220,11 +243,12 @@ for epoch in range(num_epochs):
         val_loss = criterion(val_predictions, y_val)
     val_losses.append(val_loss.item())
 
-    print(
-        f"Epoch [{epoch+1}/{num_epochs}], "
-        f"Train Loss: {loss.item():.4f}, "
-        f"Validation Loss: {val_loss.item():.4f}"
-    )
+    if (epoch + 1) % 100 == 0:
+        print(
+            f"Epoch [{epoch+1}/{num_epochs}], "
+            f"Train Loss: {loss.item():.4f}, "
+            f"Validation Loss: {val_loss.item():.4f}"
+        )
 
 import pandas as pd
 
@@ -236,10 +260,9 @@ training_history2 = pd.DataFrame({
 })
 
 # Display table
-print(training_history2.to_string(index=False))
+print(training_history2.tail().to_string(index=False))
 
-# Change the file name each time to prevent rewriting the file!
-training_history2.to_csv("stage2_training_history.csv", index=False)
+training_history2.to_csv(outdir / "stage2_training_history.csv", index=False)
 
 print("Training history2 saved!")
 
@@ -256,7 +279,10 @@ plt.ylabel("Loss per sample")
 plt.legend()
 plt.grid(True)
 plt.tight_layout()
-plt.show()
+plt.savefig(outdir / "stage2_mlp_loss.png", dpi=150)
+if args.show:
+    plt.show()
+plt.close()
 
 #evaluation 
 regression_model.eval()
@@ -337,7 +363,10 @@ cbar = fig.colorbar(im, ax=ax)
 cbar.set_label("Number of jets per bin")
 
 plt.tight_layout()
-plt.show()
+plt.savefig(outdir / "baseline_residual_2d.png", dpi=150)
+if args.show:
+    plt.show()
+plt.close()
 
 
 # FIGURE 2: ML RESIDUAL 
@@ -369,7 +398,10 @@ cbar = fig.colorbar(im, ax=ax)
 cbar.set_label("Number of jets per bin")
 
 plt.tight_layout()
-plt.show()
+plt.savefig(outdir / "vae_mlp_residual_2d.png", dpi=150)
+if args.show:
+    plt.show()
+plt.close()
 
 
 pt_min, pt_max = 50, 110
@@ -461,4 +493,7 @@ plt.title(
 
 plt.legend(frameon=False, fontsize=9)
 plt.tight_layout()
-plt.show()
+plt.savefig(outdir / "vae_mlp_residual_fit.png", dpi=150)
+if args.show:
+    plt.show()
+plt.close()

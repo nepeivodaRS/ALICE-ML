@@ -10,12 +10,19 @@
 #include <TStyle.h>
 #include <TColor.h>
 #include <TMath.h>
+#include <TString.h>
 
 #include "RootEvent.h"
 
 using namespace std;
 
-void data_quality()
+// Usage (ROOT prompt):
+//   gSystem->Load("libRootEvent.so");
+//   .L macros/data_quality.cc
+//   data_quality("path/pp_hard.root", "path/pp_soft.root", "output_dir");
+void data_quality(const char *hardPath = "pp_hard.root",
+                  const char *softPath = "pp_soft.root",
+                  const char *outDir   = ".")
 {
     
     gStyle->SetOptStat(0);
@@ -44,8 +51,8 @@ void data_quality()
     gStyle->SetFrameFillColor(0);
 
     
-    TFile *hardFile = TFile::Open("pp_hard1795130386226349000.root", "READ");
-    TFile *softFile = TFile::Open("pp_soft1795168745814539000.root", "READ");
+    TFile *hardFile = TFile::Open(hardPath, "READ");
+    TFile *softFile = TFile::Open(softPath, "READ");
 
     if (!hardFile || hardFile->IsZombie() ||
         !softFile || softFile->IsZombie()) {
@@ -329,7 +336,7 @@ void data_quality()
 
     c1->cd(2);
     gPad->SetTicks(1, 1);
-    c1->SaveAs("event_quality_1.png");
+    c1->SaveAs(Form("%s/event_quality_1.png", outDir));
     TCanvas *c2 = new TCanvas(
         "c2", "Particle eta", 1100, 550
     );
@@ -351,7 +358,7 @@ void data_quality()
     hSoftN->GetYaxis()->SetTitleOffset(2.0);
     hSoftN->GetYaxis()->SetTitleSize(0.045);
     hSoftEta->Draw("HIST");
-    c2->SaveAs("event_quality_2.png");
+    c2->SaveAs(Form("%s/event_quality_2.png", outDir));
 
     
     TCanvas *c3 = new TCanvas(
@@ -381,7 +388,7 @@ void data_quality()
 
 
     hSoftPhi->Draw("HIST");
-    c3->SaveAs("event_quality_3.png");
+    c3->SaveAs(Form("%s/event_quality_3.png", outDir));
     // --------------------------------------------------
     // 13. Draw multiplicity distributions
     // --------------------------------------------------
@@ -412,7 +419,7 @@ void data_quality()
 
 
     hSoftN->Draw("HIST");
-    c4->SaveAs("event_quality_4.png");
+    c4->SaveAs(Form("%s/event_quality_4.png", outDir));
 
     // Refresh canvases
 

@@ -13,7 +13,6 @@ class SimpleMLP(nn.Module):
         x = self.fc2(x)
         return x    
     ############SECOND MODEL VAEs
-
 class AE(nn.Module):
     def __init__(self):
         super().__init__()
@@ -67,6 +66,8 @@ def loss_function(recon_x, x, mu, log_var, prediction, y):
 
     ###########Third Model CNNs
 
+import torch.nn.functional as F
+
 class CNN(nn.Module):
     def __init__(self, in_channels, num_outputs):
         super(CNN, self).__init__()
@@ -85,3 +86,4 @@ class CNN(nn.Module):
         x = x.reshape(x.shape[0], -1)  # Flatten the tensor
         x = self.fc1(x)
         return x
+    

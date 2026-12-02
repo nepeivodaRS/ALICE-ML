@@ -453,7 +453,13 @@ void drawJetCone(
 }
 
 
-void alice_detec()
+// Usage (ROOT prompt, needs TEve / OpenGL):
+//   .x macros/alice_detec.C("path/pp_hard.root", "path/pp_soft.root", "path/cosmos_dataset.root")
+// Draws hard event 0, the first 20 soft events, and jet-tree entry 0. These
+// match only because event_id of entry 0 is 0; see CODE_REVIEW.md.
+void alice_detec(const char *hardPath = "pp_hard.root",
+                 const char *softPath = "pp_soft.root",
+                 const char *jetPath  = "cosmos_dataset.root")
 
 {
 
@@ -467,7 +473,7 @@ void alice_detec()
 
        TFile* hardFile =
 
-           TFile::Open("pp_hard1795130386226349000.root", "READ");
+           TFile::Open(hardPath, "READ");
 
 
 
@@ -519,7 +525,7 @@ void alice_detec()
 
        TFile* softFile =
 
-           TFile::Open("pp_soft1795168745814539000.root", "READ");
+           TFile::Open(softPath, "READ");
 
 
 
@@ -577,7 +583,7 @@ void alice_detec()
 
        TFile* jetFile =
 
-           TFile::Open("cosmos_dataset.root", "READ");
+           TFile::Open(jetPath, "READ");
 
 
 

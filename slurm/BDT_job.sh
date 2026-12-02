@@ -5,7 +5,7 @@
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=4
 #SBATCH --output=BDT_%j.out
+set -euo pipefail
+source "${SLURM_SUBMIT_DIR:-$(pwd)}/slurm/_common.sh"
 
-cd "$HOME/thesis/pp_simulations"
-
-python BDT.py
+python "$ALICE_ML_REPO/ml/bdt_residual.py" --input "ml_dataset${N_SOFT}.root"

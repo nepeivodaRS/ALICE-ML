@@ -1,10 +1,23 @@
+"""Plot loss curves and pT residuals for the MLP, VAE and CNN trained by ml/train_nn.py.
+
+Reads the .npz files from --outdir (default $ALICE_ML_OUTPUT or <repo>/output) and
+writes the PNGs to the same directory.
+"""
+import os, sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import config  # ml/config.py
+
+parser = config.make_parser(__doc__.splitlines()[0], default_input="")
+args = parser.parse_args()
+outdir = config.prepare_outdir(args)
+
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.colors import LogNorm
 from scipy.stats import norm
 
 #Training and Validation Plots PLOT1
-loss_data = np.load("loss_history.npz")
+loss_data = np.load(outdir / "mlp_loss_history.npz")
 train_loss_history = loss_data["train_loss_history"]
 val_loss_history = loss_data["val_loss_history"]
 def plot_training_loss(train_loss_history, val_loss_history):
@@ -17,12 +30,14 @@ def plot_training_loss(train_loss_history, val_loss_history):
     plt.legend()
     plt.grid(True)
     plt.tight_layout()
-    plt.show()
+    plt.savefig(outdir / "training_validation_loss.png", dpi=150)
+    if args.show:
+        plt.show()
     plt.close()
 plot_training_loss(train_loss_history, val_loss_history)
 
 #Residual for PbPb-Prediction residuals + 2D residual plot PLOT2
-plot_data = np.load("dnn_plot_data.npz")
+plot_data = np.load(outdir / "dnn_plot_data.npz")
 dnn_pred= plot_data["dnn_pred"]
 dnn_truth = plot_data["dnn_truth"]
 pp_truth = plot_data["pp_truth_test"]
@@ -47,7 +62,9 @@ cbar = fig.colorbar(im, ax=ax)
 cbar.set_label("Number of jets per bin")
 
 plt.tight_layout()
-plt.show()
+plt.savefig(outdir / "dnn_residuals_2D_histogram.png", dpi=150)
+if args.show:
+    plt.show()
 plt.close(fig)
 
 #PLOT3
@@ -137,7 +154,9 @@ ax.set_title(
 ax.legend(frameon=False, fontsize=9)
 ax.grid(True, alpha=0.2)
 plt.tight_layout()
-plt.show()
+plt.savefig(outdir / "dnn_residuals_gaussian_fit.png", dpi=150)
+if args.show:
+    plt.show()
 plt.close(fig)
 
 
@@ -145,7 +164,7 @@ plt.close(fig)
 #Training and Validation Loss
 
 
-loss_data = np.load("vae_loss_history.npz")
+loss_data = np.load(outdir / "vae_loss_history.npz")
 
 train_loss_history = loss_data["train_loss_history"]
 val_loss_history = loss_data["val_loss_history"]
@@ -164,7 +183,9 @@ def plot_training_loss(train_loss_history, val_loss_history):
     plt.legend()
     plt.grid(True)
     plt.tight_layout()
-    plt.show()
+    plt.savefig(outdir / "vae_training_validation_loss.png", dpi=150)
+    if args.show:
+        plt.show()
     plt.close()
 
 
@@ -173,7 +194,7 @@ plot_training_loss(train_loss_history, val_loss_history)
 
 #PbPb - VAE Prediction Residuals (2D Histogram)
 
-plot_data = np.load("vae_plot_data.npz")
+plot_data = np.load(outdir / "vae_plot_data.npz")
 
 vae_pred = plot_data["vae_pred"]
 vae_truth = plot_data["vae_truth"]
@@ -207,7 +228,9 @@ cbar = fig.colorbar(im, ax=ax)
 cbar.set_label("Number of jets per bin")
 
 plt.tight_layout()
-plt.show()
+plt.savefig(outdir / "vae_residuals_2D_histogram.png", dpi=150)
+if args.show:
+    plt.show()
 plt.close(fig)
 
 
@@ -261,6 +284,9 @@ print(
     f"sigma = {sigma_vae:.2f} GeV"
 )
 
+
+
+
 x_min, x_max = -30, 30
 y_min, y_max = 0, 0.6
 
@@ -313,7 +339,9 @@ ax.legend(frameon=False, fontsize=9)
 ax.grid(True, alpha=0.2)
 
 plt.tight_layout()
-plt.show()
+plt.savefig(outdir / "vae_residuals_gaussian_fit.png", dpi=150)
+if args.show:
+    plt.show()
 plt.close(fig)
 
 
@@ -323,7 +351,7 @@ plt.close(fig)
 
 # PLOT1 is for the loss
 
-loss_data = np.load("cnn_loss_history.npz")
+loss_data = np.load(outdir / "cnn_loss_history.npz")
 
 cnn_train_loss = loss_data["train_loss_history"]
 cnn_val_loss = loss_data["val_loss_history"]
@@ -340,13 +368,15 @@ plt.title("CNN Training and Validation Loss")
 plt.legend()
 plt.grid(True)
 plt.tight_layout()
-plt.show()
+plt.savefig(outdir / "cnn_training_validation_loss.png", dpi=150)
+if args.show:
+    plt.show()
 plt.close()
 
 
 # PLOT 2 is the 2D Histogram
 
-plot_data = np.load("cnn_plot_data.npz")
+plot_data = np.load(outdir / "cnn_plot_data.npz")
 
 cnn_pred = plot_data["cnn_pred"]
 cnn_truth = plot_data["cnn_truth"]
@@ -379,7 +409,9 @@ cbar = fig.colorbar(im, ax=ax)
 cbar.set_label("Number of jets per bin")
 
 plt.tight_layout()
-plt.show()
+plt.savefig(outdir / "cnn_residuals_2D_histogram.png", dpi=150)
+if args.show:
+    plt.show()
 plt.close(fig)
 
 
@@ -482,7 +514,8 @@ ax.legend(frameon=False, fontsize=9)
 ax.grid(True, alpha=0.2)
 
 plt.tight_layout()
-plt.show()
+plt.savefig(outdir / "cnn_residuals_gaussian_fit.png", dpi=150)
+if args.show:
+    plt.show()
 plt.close(fig)
-
 

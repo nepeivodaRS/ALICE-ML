@@ -72,9 +72,10 @@ def loss_function(recon_x, x, mu, logvar):
 
 ##############  Third Model CNNs ###############
 
-#import torch.nn.functional as F
+import torch.nn.functional as F
 
-#class CNN(nn.Module):
+
+class CNN(nn.Module):
     def __init__(self, in_channels, num_outputs):
         super(CNN, self).__init__()
         #1st convolutional layer

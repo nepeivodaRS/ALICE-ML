@@ -2,6 +2,8 @@
 #include <iostream>
 #include <vector>
 #include <cmath>
+#include <cstdlib>
+#include <string>
 
 #include <TFile.h>
 #include <TTree.h>
@@ -27,10 +29,20 @@ double deltaPhi(double phi1, double phi2) {
     return atan2(sin(phi1 - phi2), cos(phi1 - phi2));
 }
 
-int main() {
+// Usage: ./randomcone_dataset [hard.root] [soft.root] [output.root] [N_soft_per_hard]
+int main(int argc, char *argv[]) {
+
+    const std::string hardPath = (argc > 1) ? argv[1] : "pp_hard.root";
+    const std::string softPath = (argc > 2) ? argv[2] : "pp_soft.root";
+    const std::string outPath  = (argc > 3) ? argv[3] : "bdt_dataset_randomcones.root";
+    const int nSoftArg         = (argc > 4) ? std::atoi(argv[4]) : 20;
+
+    cout << "Hard file: " << hardPath << "\nSoft file: " << softPath
+         << "\nOutput:    " << outPath << "\nN soft:    " << nSoftArg << endl;
+
 
     // Hard pp event file
-    TFile *hardFile = TFile::Open("pp_hard.root", "READ");
+    TFile *hardFile = TFile::Open(hardPath.c_str(), "READ");
 
     if (!hardFile || hardFile->IsZombie()) {
         cerr << "Could not open pp_hard.root" << endl;
@@ -48,7 +60,7 @@ int main() {
     cout << "Hard events: " << hardTree->GetEntries() << endl;
 
     // Soft-QCD event file
-    TFile *softFile = TFile::Open("pp_soft.root", "READ");
+    TFile *softFile = TFile::Open(softPath.c_str(), "READ");
 
     if (!softFile || softFile->IsZombie()) {
         cerr << "Could not open pp_soft.root" << endl;
@@ -81,7 +93,7 @@ int main() {
 
     // New output file: original dataset is preserved.
     TFile *outputFile =
-        TFile::Open("bdt_dataset_randomcones.root", "RECREATE");
+        TFile::Open(outPath.c_str(), "RECREATE");
 
     TTree *outputTree =
         new TTree("t", "BDT dataset with two random cones");
@@ -102,7 +114,7 @@ int main() {
     outputTree->Branch("PbPbtruth", &PbPbtruth);
 
     // Number of soft-QCD events mixed with each hard event
-    const int N = 20;
+    const int N = nSoftArg;
 
     // Jet radius
     const double R = 0.4;

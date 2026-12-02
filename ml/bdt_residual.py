@@ -1,5 +1,9 @@
+"""Residual-learning XGBoost: learns delta = PbPbtruth - pt_jet, compared with the cone estimate ppTruth + pt_soft_sum.
+
+Usage: python ml/bdt_residual.py --input ml_dataset20.root [--max-entries 100000]
+"""
+import config
 import numpy as np
-import uproot
 import matplotlib.pyplot as plt
 import matplotlib.colors as colors
 
@@ -7,17 +11,15 @@ from sklearn.model_selection import train_test_split
 from sklearn.metrics import mean_squared_error
 from xgboost import XGBRegressor
 from scipy.stats import norm
-SEED = 42
+parser = config.make_parser(__doc__.splitlines()[0], default_input="ml_dataset.root")
+args = parser.parse_args()
+outdir = config.prepare_outdir(args)
+
+SEED = args.seed
 np.random.seed(SEED)
 
-
-
-file = uproot.open("ml_dataset.root")
-tree = file["t"]
-
-data = tree.arrays(
-    ["pt_jet", "pt_leading", "pt_soft_sum", "pt_soft_sum_R06", "ppTruth", "PbPbtruth"],
-    library="np"
+data = config.load_tree(
+    args, ["pt_jet", "pt_leading", "pt_soft_sum", "pt_soft_sum_R06", "ppTruth", "PbPbtruth"]
 )
 
 for name, values in data.items():
@@ -137,7 +139,9 @@ cbar = fig.colorbar(im, ax=ax)
 cbar.set_label("Number of jets per bin")
 
 plt.tight_layout()
-plt.show()
+plt.savefig(outdir / "baseline_residual.png", dpi=150)
+if args.show:
+    plt.show()
 
 
 # ============================================================
@@ -169,7 +173,9 @@ cbar = fig.colorbar(im, ax=ax)
 cbar.set_label("Number of jets per bin")
 
 plt.tight_layout()
-plt.show()
+plt.savefig(outdir / "xgboost_residual.png", dpi=150)
+if args.show:
+    plt.show()
 
 
 # ============================================================
@@ -189,20 +195,20 @@ print("Baseline RMSE:", baseline_rmse, "GeV")
 
 # Keep your original cone-subtraction definition
 
-pt_cone = data["ppTruth"] + data["pt_soft_sum"]
+# Evaluated on the same test sample as the BDT (column 2 of X is pt_soft_sum).
+pt_cone = ppTruth_test + X_test[:, 2]
 
-# Evaluate cone subtraction on the test sample
-
-
+# RMSE of the cone estimate against the quantity it estimates (PbPbtruth).
+# The previous version compared it with ppTruth, which gives the RMS of pt_soft_sum.
 rmse_cone = np.sqrt(
     mean_squared_error(
-        data["ppTruth"],
+        truth_test,
         pt_cone
     )
 )
 
 print("Cone-subtraction RMSE:", rmse_cone, "GeV")
-cone_residual = data["PbPbtruth"] - pt_cone
+cone_residual = truth_test - pt_cone
 
 
 # ============================================================
@@ -212,7 +218,7 @@ cone_residual = data["PbPbtruth"] - pt_cone
 fig, ax = plt.subplots(figsize=(8, 7))
 
 counts, xedges, yedges, im = ax.hist2d(
-    data["ppTruth"],
+    ppTruth_test,
     cone_residual,
     bins=50,
     range=[[0, 500], [-150, 250]],
@@ -230,12 +236,14 @@ cbar = fig.colorbar(im, ax=ax)
 cbar.set_label("Number of jets per bin")
 
 plt.tight_layout()
-plt.show()
+plt.savefig(outdir / "cone_residual.png", dpi=150)
+if args.show:
+    plt.show()
 
 
 # ============================================================
 # 12. GAUSSIAN FITS: 50-110 GeV
-# ============================================PbPbpredict_cone================
+# ============================================================
 
 pt_min, pt_max = 50, 110
 
@@ -247,8 +255,8 @@ mask_bdt = (
 bdt_residual_selected = ml_residual[mask_bdt]
 
 mask_cone = (
-    (data["ppTruth"] >= pt_min) &
-    (data["ppTruth"] <= pt_max)
+    (ppTruth_test >= pt_min) &
+    (ppTruth_test <= pt_max)
 )
 
 cone_residual_selected = cone_residual[mask_cone]
@@ -360,7 +368,9 @@ plt.title(
 plt.legend(frameon=False, fontsize=9)
 
 plt.tight_layout()
-plt.show()
+plt.savefig(outdir / "comparison.png", dpi=150)
+if args.show:
+    plt.show()
 
 
 print(

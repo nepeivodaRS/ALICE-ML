@@ -1,2 +1,39 @@
+# COSMOS snapshot: event files, datasets, binaries, logs (kept locally, not versioned)
 pp_simulations/
-Presentations/
+
+# Data and ROOT outputs anywhere
+*.root
+*.npz
+*.h5
+*.hdf5
+
+# Results
+output/
+*.png
+*.pdf
+
+# Build products (ROOT dictionary, binaries, Pythia build config)
+RootDict.cxx
+*_rdict.pcm
+*.so
+*.o
+*.d
+sim/pp_hard
+sim/pp_soft
+sim/ml_dataset
+sim/cosmos_dataset
+sim/randomcone_dataset
+Makefile.inc
+
+# Job logs
+*.out
+*.err
+
+# Local configuration
+config/env.sh
+
+# Python
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.venv/

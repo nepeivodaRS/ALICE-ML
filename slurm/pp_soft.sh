@@ -1,24 +1,13 @@
 #!/bin/bash
-#SBATCH -J pp_soft_test
+#SBATCH -J pp_soft
 #SBATCH -t 03:30:00
 #SBATCH -N 1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=1
-#SBATCH --output=pp_soft_test_%j.out
+#SBATCH --output=pp_soft_%j.out
+set -euo pipefail
+source "${SLURM_SUBMIT_DIR:-$(pwd)}/slurm/_common.sh"
 
-echo "Job started: $(date)"
-echo "Running on: $(hostname)"
-
-module load GCC/12.3.0
-module load OpenMPI/4.1.5
-module load ROOT/6.30.06
-
-export LD_LIBRARY_PATH="$HOME/thesis/software/pythia8317-install/lib:$HOME/thesis/software/fastjet-install/lib:$LD_LIBRARY_PATH"
-
-echo "Starting PYTHIA simulation"
-
-time ./pp_soft
-
-echo "Job finished: $(date)"
-
-
+# Args: nEvents, output prefix (".root" is appended), seed
+cd "$ALICE_ML_DATA"
+time "$ALICE_ML_REPO/sim/pp_soft" "${N_EVENTS:-1000000}" "pp_soft" "${SEED:-$RANDOM$RANDOM}"

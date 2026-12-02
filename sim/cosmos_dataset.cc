@@ -1,6 +1,8 @@
 #include <iostream>
 #include <vector>
 #include <cmath>
+#include <cstdlib>
+#include <string>
 
 #include <TFile.h>
 #include <TTree.h>
@@ -14,15 +16,23 @@
 using namespace std;
 using namespace fastjet;
 
-int main() {
+// Usage: ./cosmos_dataset [hard.root] [soft.root] [output.root] [N_soft_per_hard]
+int main(int argc, char *argv[]) {
+
+    const std::string hardPath = (argc > 1) ? argv[1] : "pp_hard.root";
+    const std::string softPath = (argc > 2) ? argv[2] : "pp_soft.root";
+    const std::string outPath  = (argc > 3) ? argv[3] : "cosmos_dataset.root";
+    const int nSoftArg         = (argc > 4) ? std::atoi(argv[4]) : 20;
+
+    cout << "Hard file: " << hardPath << "\nSoft file: " << softPath
+         << "\nOutput:    " << outPath << "\nN soft:    " << nSoftArg << endl;
+
 
     // ============================================================
     // 1. OPEN HARD PP EVENT FILE
     // ============================================================
 
-    TFile *hardFile = TFile::Open(
-        "pp_hard1795130386226349000.root", "READ"
-    );
+    TFile *hardFile = TFile::Open(hardPath.c_str(), "READ");
 
     if (!hardFile || hardFile->IsZombie()) {
         cerr << "Could not open pp_hard.root" << endl;
@@ -44,9 +54,7 @@ int main() {
     // 2. OPEN SOFT PP EVENT FILE
     // ============================================================
 
-    TFile *softFile = TFile::Open(
-        "pp_soft1795168745814539000.root", "READ"
-    );
+    TFile *softFile = TFile::Open(softPath.c_str(), "READ");
 
     if (!softFile || softFile->IsZombie()) {
         cerr << "Could not open pp_soft.root" << endl;
@@ -81,9 +89,7 @@ int main() {
     // 4. CREATE OUTPUT ROOT FILE
     // ============================================================
 
-    TFile *outputFile = TFile::Open(
-        "cosmos_dataset.root", "RECREATE"
-    );
+    TFile *outputFile = TFile::Open(outPath.c_str(), "RECREATE");
 
     if (!outputFile || outputFile->IsZombie()) {
         cerr << "Could not create cosmos_dataset.root" << endl;
@@ -147,7 +153,7 @@ int main() {
     // 7. JET AND SOFT EVENT SETTINGS
     // ============================================================
 
-    int N = 20;
+    int N = nSoftArg;
     double R = 0.4;
 
     Long64_t NsoftEntries = softTree->GetEntries();
@@ -357,7 +363,7 @@ int main() {
     cout << "Accepted entries: "
          << acceptedEntries << endl;
 
-    cout << "Output file: cosmos_dataset.root" << endl;
+    cout << "Output file: " << outPath << endl;
 
     cout << "Output tree: jets" << endl;
 

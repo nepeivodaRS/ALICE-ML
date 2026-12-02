@@ -1,6 +1,10 @@
 
+"""XGBoost with the two-random-cone feature avg_sums (dataset from sim/randomcone_dataset.cc).
+
+Usage: python ml/bdt_randomcones.py --input bdt_dataset_randomcones.root
+"""
+import config
 import numpy as np
-import uproot
 import matplotlib.pyplot as plt
 import matplotlib.colors as colors
 
@@ -9,14 +13,13 @@ from sklearn.model_selection import train_test_split
 from sklearn.metrics import mean_squared_error
 from scipy.stats import norm
 
-file = uproot.open("bdt_dataset_randomcones.root")
-tree = file["t"]
+parser = config.make_parser(__doc__.splitlines()[0], default_input="bdt_dataset_randomcones.root")
+args = parser.parse_args()
+outdir = config.prepare_outdir(args)
 
-data = tree.arrays(
+data = config.load_tree(args,
     ["pt_jet", "pt_leading", "avg_sums",
-     "ppTruth", "PbPbtruth"],
-    library="np"
-)
+     "ppTruth", "PbPbtruth"])
 
 for name, values in data.items():
     print(name, values.shape)
@@ -103,7 +106,9 @@ cbar = fig.colorbar(im, ax=ax)
 cbar.set_label("Number of jets per bin")
 
 plt.tight_layout()
-plt.show()
+plt.savefig(outdir / "bdt_randomcones_baseline_residual.png", dpi=150)
+if args.show:
+    plt.show()
 
 
 #residuals for the BDT model
@@ -134,7 +139,9 @@ cbar = fig.colorbar(im, ax=ax)
 cbar.set_label("Number of jets per bin")
 
 plt.tight_layout()
-plt.show()
+plt.savefig(outdir / "bdt_randomcones_bdt_residual.png", dpi=150)
+if args.show:
+    plt.show()
 
 
 
@@ -178,7 +185,9 @@ cbar = fig.colorbar(im, ax=ax)
 cbar.set_label("Number of jets per bin")
 
 plt.tight_layout()
-plt.show()
+plt.savefig(outdir / "bdt_randomcones_cone_residual.png", dpi=150)
+if args.show:
+    plt.show()
 
 
 
@@ -309,4 +318,6 @@ plt.title(
 plt.legend(frameon=False, fontsize=9)
 
 plt.tight_layout()
-plt.show()
+plt.savefig(outdir / "bdt_randomcones_comparison.png", dpi=150)
+if args.show:
+    plt.show()

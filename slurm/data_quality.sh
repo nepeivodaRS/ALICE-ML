@@ -6,15 +6,9 @@
 #SBATCH --time=00:40:00
 #SBATCH --mem=8G
 #SBATCH --cpus-per-task=1
+set -euo pipefail
+source "${SLURM_SUBMIT_DIR:-$(pwd)}/slurm/_common.sh"
 
-cd ~/thesis/pp_simulations
-
-module load GCC/12.3.0
-module load OpenMPI/4.1.5
-module load ROOT/6.30.06
-
-export LD_LIBRARY_PATH="$HOME/thesis/software/pythia8317-install/lib:$HOME/thesis/software/fastjet-install/lib:$LD_LIBRARY_PATH"
-
-root -l -b -q -e 'gSystem->Load("./libRootEvent.so");' \
-     -e '.L data_quality.cc' \
-     -e 'data_quality();'
+root -l -b -q -e "gSystem->Load(\"$ALICE_ML_REPO/sim/libRootEvent.so\");" \
+     -e ".L $ALICE_ML_REPO/macros/data_quality.cc" \
+     -e "data_quality(\"$PP_HARD_FILE\", \"$PP_SOFT_FILE\", \"$ALICE_ML_OUTPUT\");"

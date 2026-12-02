@@ -21,11 +21,21 @@ int main(int argc, char* argv[]) {
 
     // Generator.
   Pythia pythia;
+  // Usage: ./pp_soft [nEvents] [output_prefix] [seed]
+  // Defaults reproduce the previous behaviour: 1e6 events, file name
+  // pp_soft<sec><nanosec>.root. The old seed was TTimeStamp::GetTime(),
+  // i.e. the time of day as HHMMSS, which repeats every day; the default
+  // now derives the seed from the full timestamp. Pass a seed for
+  // reproducible production.
   TTimeStamp* T = new TTimeStamp();
   TString sTime = to_string(T->GetSec())+to_string(T->GetNanoSec());
-  string sPyt = "Random:seed ="+to_string(T->GetTime());
+  long long defaultSeed =
+    ((long long)T->GetSec() * 1000LL + T->GetNanoSec() / 1000000) % 900000000LL;
+  long long seed = (argc > 3) ? atoll(argv[3]) : defaultSeed;
+  string sPyt = "Random:seed = " + to_string(seed);
   pythia.readString("Random:setSeed = on");
   pythia.readString(sPyt);
+  cout << "Pythia seed: " << seed << endl;
 
   // Decrease the output.
   pythia.readString("Init:showChangedSettings = off");
@@ -55,10 +65,10 @@ int main(int argc, char* argv[]) {
  // pythia.readString("MultipartonInteractions:pT0Ref = 3.00");
 
   int nTotal = 0;
-  int nEvent = 1000000;
+  int nEvent = (argc > 1) ? atoi(argv[1]) : 1000000;
   bool root = true;
   bool doLog = false;
-  string out = "pp_soft" + string(sTime.Data());
+  string out = (argc > 2) ? string(argv[2]) : "pp_soft" + string(sTime.Data());
   // Root initialization
   #ifdef PY8ROOT
   TFile* file;

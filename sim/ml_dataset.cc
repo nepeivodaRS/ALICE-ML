@@ -1,6 +1,8 @@
 #include <iostream>
 #include <vector>
 #include <cmath>
+#include <cstdlib>
+#include <string>
 
 #include <TFile.h>
 #include <TTree.h>
@@ -14,10 +16,20 @@
 using namespace std;
 using namespace fastjet;
 
-int main() {
+// Usage: ./ml_dataset [hard.root] [soft.root] [output.root] [N_soft_per_hard]
+int main(int argc, char *argv[]) {
+
+    const std::string hardPath = (argc > 1) ? argv[1] : "pp_hard.root";
+    const std::string softPath = (argc > 2) ? argv[2] : "pp_soft.root";
+    const std::string outPath  = (argc > 3) ? argv[3] : "ml_dataset.root";
+    const int nSoftArg         = (argc > 4) ? std::atoi(argv[4]) : 20;
+
+    cout << "Hard file: " << hardPath << "\nSoft file: " << softPath
+         << "\nOutput:    " << outPath << "\nN soft:    " << nSoftArg << endl;
+
 
     // the hard pp event file
-    TFile *hardFile = TFile::Open("pp_hard.root", "READ");
+    TFile *hardFile = TFile::Open(hardPath.c_str(), "READ");
 
     if (!hardFile || hardFile->IsZombie()) {
         cerr << "Could not open pp_hard.root" << endl;
@@ -36,7 +48,7 @@ int main() {
     cout << "Hard events: " << hardTree->GetEntries() << endl;
 
     // the soft-QCD event file
-    TFile *softFile = TFile::Open("pp_soft.root", "READ");
+    TFile *softFile = TFile::Open(softPath.c_str(), "READ");
 
     if (!softFile || softFile->IsZombie()) {
         cerr << "Could not open pp_soft.root" << endl;
@@ -65,7 +77,7 @@ softTree->SetBranchAddress("events", &softEvent);
 Long64_t nEvents = hardTree->GetEntries();
 
 
-TFile *outputFile = TFile::Open("ml_dataset.root", "RECREATE");
+TFile *outputFile = TFile::Open(outPath.c_str(), "RECREATE");
 
 
 TTree *outputTree = new TTree("t", "ml training dataset");
@@ -91,7 +103,7 @@ double PbPbtruth;
 outputTree->Branch("PbPbtruth", &PbPbtruth);
 
 
-int N = 20;
+int N = nSoftArg;
 double R=0.4;
 Long64_t NsoftEntries = softTree->GetEntries();
 Long64_t Nsoft = -1;
