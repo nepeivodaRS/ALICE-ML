@@ -2,7 +2,7 @@
 
 Usage: python ml/jet_pt_summary.py [--tags jet_dataset_N20,jet_dataset_N60,jet_dataset_N100] [--loss huber]
 Reads <outdir>/jet_pt_regression/<tag>/results.json and writes, in <outdir>/jet_pt_regression/summary/:
-  table.md                every model, loss and weighting for every dataset (test jets, pT_true >= 20 GeV/c)
+  table.md                every model, loss and weighting for every dataset (test jets, pT_true >= eval cut)
   vs_rho.png/pdf          resolution and median bias against <rho>, one line per model
   vs_pt_all_N.png/pdf     resolution against pT_true for every dataset, area method vs the best model
 """
@@ -29,6 +29,7 @@ for tag in args.tags.split(","):
             res[tag] = json.load(f)
     else:
         print(f"missing {p}")
+EVAL = next(iter(res.values()))["info"].get("eval_pt_min", 20) if res else 20
 fixed = sorted([t for t in res if len(res[t]["info"]["n_soft"]) == 1], key=lambda t: res[t]["info"]["rho_mean"])
 
 COLOR = {"area": "0.4", "xgb": "#E69F00", "mlp": "#0072B2", "vae": "#009E73", "pfn": "#CC79A7"}
@@ -36,7 +37,7 @@ NAME = {"area": r"$p_\mathrm{T}-\rho A$", "xgb": "XGBoost", "mlp": "MLP", "vae":
 
 # table
 keys = sorted({k for r in res.values() for k in r["metrics"]}, key=lambda k: (k != "area", k))
-lines = ["Test jets with pT_true >= 20 GeV/c. Each cell: resolution (q84 - q16)/2 / median bias / RMSE, in GeV/c.", "",
+lines = [f"Test jets with pT_true >= {EVAL:.0f} GeV/c. Each cell: resolution (q84 - q16)/2 / median bias / RMSE, in GeV/c.", "",
          "| model | " + " | ".join(f"{t.replace('jet_dataset_', '')} (<rho> = {res[t]['info']['rho_mean']:.0f})"
                                    for t in res) + " |",
          "|---|" + "---|" * len(res)]
@@ -69,7 +70,7 @@ for a in ax:
     for t, r in zip(fixed, rho):
         a.annotate(f"N = {res[t]['info']['n_soft'][0]}", (r, a.get_ylim()[0]), fontsize=8, ha="center", va="bottom")
 ax[0].legend(frameon=False, fontsize=8)
-fig.suptitle(f"Test jets with " + r"$p_\mathrm{T}^\mathrm{true}$" + f" >= 20 GeV/c, {args.loss} loss, natural weights")
+fig.suptitle(f"Test jets with " + r"$p_\mathrm{T}^\mathrm{true}$" + f" >= {EVAL:.0f} GeV/c, {args.loss} loss, natural weights")
 fig.tight_layout()
 fig.savefig(outdir / "vs_rho.pdf")
 config.save_figure(fig, args, "vs_rho")

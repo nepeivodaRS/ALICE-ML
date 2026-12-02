@@ -81,16 +81,23 @@ def load_data(with_constituents):
     t0 = time.time()
     with uproot.open(infile) as f:
         tree = f[args.tree]
-        s = tree.arrays(SCALARS, library="np", entry_stop=args.max_entries)
+        s = tree.arrays(SCALARS + [b for b in ["has_reco"] if b in tree.keys()], library="np",
+                        entry_stop=args.max_entries)
         sel = (s["matched"] == 1) & (s["pt_true"] >= args.pt_min) & (s["pt_true"] < args.pt_max)
+        # test-split analysis jets without a pp jet: the models are applied to them too (selection study)
+        fk = (s["matched"] == 0) & (s["split"] == 2) & (s["has_reco"] == 1 if "has_reco" in s else False)
         cons = tree.arrays(["c_pt", "c_deta", "c_dphi"], entry_stop=args.max_entries) if with_constituents else None
     for k in range(10):
         s[f"lead{k}"] = s["lead"][:, k]
     d = {k: v[sel] for k, v in s.items() if k != "lead"}
+    dfk = {k: v[fk] for k, v in s.items() if k != "lead"}
     D = {"idx": {name: np.where(d["split"] == i)[0] for i, name in enumerate(["train", "val", "test"])}}
     tr = D["idx"]["train"]
     X = np.column_stack([d[k] for k in FEATURES]).astype(np.float64)
-    D["X"] = ((X - X[tr].mean(0)) / (X[tr].std(0) + 1e-9)).astype(np.float32)
+    mu, sd = X[tr].mean(0), X[tr].std(0) + 1e-9
+    D["X"] = ((X - mu) / sd).astype(np.float32)
+    D["fake"] = {"X": ((np.column_stack([dfk[k] for k in FEATURES]) - mu) / sd).astype(np.float32),
+                 "pt_sub": dfk["pt_sub"].astype(np.float64)}
     D["pt_true"], D["pt_sub"] = d["pt_true"].astype(np.float64), d["pt_sub"].astype(np.float64)
     resid = D["pt_true"] - D["pt_sub"]
     D["r_mean"], D["r_std"] = float(resid[tr].mean()), float(resid[tr].std())
@@ -108,15 +115,20 @@ def load_data(with_constituents):
         import awkward as ak
         n_max = int(min(160, np.quantile(d["n_const"], 0.999)))
 
-        def pad(a):
-            return ak.to_numpy(ak.fill_none(ak.pad_none(a[sel], n_max, clip=True), 0.0)).astype(np.float32)
-        cpt, ceta, cphi = pad(cons["c_pt"]), pad(cons["c_deta"]), pad(cons["c_dphi"])
-        mask = cpt > 0
-        D["C"] = np.stack([np.where(mask, np.log(np.maximum(cpt, 1e-3)), 0.0), cpt / 10.0, ceta / 0.4, cphi / 0.4],
-                          -1).astype(np.float32)
-        D["mask"] = mask.astype(np.float32)
+        def pad(a, rows):
+            return ak.to_numpy(ak.fill_none(ak.pad_none(a[rows], n_max, clip=True), 0.0)).astype(np.float32)
+
+        def particles(rows):
+            cpt, ceta, cphi = pad(cons["c_pt"], rows), pad(cons["c_deta"], rows), pad(cons["c_dphi"], rows)
+            mask = cpt > 0
+            C = np.stack([np.where(mask, np.log(np.maximum(cpt, 1e-3)), 0.0), cpt / 10.0, ceta / 0.4, cphi / 0.4], -1)
+            return C.astype(np.float32), mask.astype(np.float32)
+        D["C"], D["mask"] = particles(sel)
+        D["fake"]["C"], D["fake"]["mask"] = particles(fk)
         G = np.column_stack([d[k] for k in PFN_GLOBALS]).astype(np.float64)
-        D["G"] = ((G - G[tr].mean(0)) / (G[tr].std(0) + 1e-9)).astype(np.float32)
+        gmu, gsd = G[tr].mean(0), G[tr].std(0) + 1e-9
+        D["G"] = ((G - gmu) / gsd).astype(np.float32)
+        D["fake"]["G"] = ((np.column_stack([dfk[k] for k in PFN_GLOBALS]) - gmu) / gsd).astype(np.float32)
         print(f"constituents padded to {n_max} (sorted by pT, {100 * (d['n_const'] > n_max).mean():.2f}% of jets clipped)")
     print(f"data ready in {time.time() - t0:.0f} s", flush=True)
     return D
@@ -130,10 +142,12 @@ def flat_weights(pt, tr):
     return (w / w[tr].mean()).astype(np.float32)
 
 
-def save_part(name, D, histories, preds, sigmas, timing):
+def save_part(name, D, histories, preds, sigmas, timing, fake_preds):
     te = D["idx"]["test"]
     np.savez_compressed(partdir / f"{name}.npz", pt_true=D["pt_true"][te], pt_sub=D["pt_sub"][te],
-                        **{f"pred__{k}": v for k, v in preds.items()}, **{f"sigma__{k}": v for k, v in sigmas.items()})
+                        fake_pt_sub=D["fake"]["pt_sub"], **{f"pred__{k}": v for k, v in preds.items()},
+                        **{f"sigma__{k}": v for k, v in sigmas.items()},
+                        **{f"fakepred__{k}": v for k, v in fake_preds.items()})
     with open(partdir / f"{name}.json", "w") as fo:
         json.dump({"info": D["info"], "histories": histories, "timing": timing}, fo)
     print(f"saved part {name}: {sorted(preds)}", flush=True)
@@ -149,7 +163,7 @@ def run_xgb(D):
     tr, va, te = D["idx"]["train"], D["idx"]["val"], D["idx"]["test"]
     tr_eval = np.random.default_rng(args.seed).choice(tr, min(len(tr), 100000), replace=False)
     X, y = D["X"], D["y"]
-    hist, preds, timing = {}, {}, {}
+    hist, preds, timing, fake_preds = {}, {}, {}, {}
     for wname in WEIGHTS:
         w = D["w"][wname]
         for loss in [l for l in LOSSES if l in obj]:
@@ -169,11 +183,14 @@ def run_xgb(D):
                          "val_mae_gev": (np.array(ev["validation_1"]["mae"]) * D["r_std"]).tolist(),
                          "best": int(model.best_iteration), "unit": "boosting round"}
             preds[key] = (D["pt_sub"][te] + D["r_mean"] + D["r_std"] * model.predict(X[te])).astype(np.float32)
+            if len(D["fake"]["X"]):
+                fake_preds[key] = (D["fake"]["pt_sub"] + D["r_mean"]
+                                   + D["r_std"] * model.predict(D["fake"]["X"])).astype(np.float32)
             timing[key] = time.time() - t1
             print(f"{key}: best round {model.best_iteration}, {timing[key]:.0f} s", flush=True)
             imp = model.get_booster().get_score(importance_type="gain")
             hist[key]["importance"] = {FEATURES[int(k[1:])]: v for k, v in imp.items()}
-    save_part("xgb", D, hist, preds, {}, timing)
+    save_part("xgb", D, hist, preds, {}, timing, fake_preds)
 
 # ============================================================================= torch models
 
@@ -293,9 +310,10 @@ def run_torch(D):
         return h
 
     for m in TORCH_MODELS:
-        hist, preds, sigmas, timing = {}, {}, {}, {}
+        hist, preds, sigmas, timing, fake_preds = {}, {}, {}, {}, {}
         if m == "mlp":
             T, losses = [torch.from_numpy(D["X"]).to(dev)], LOSSES
+            TF = [torch.from_numpy(D["fake"]["X"]).to(dev)]
         elif m == "vae":
             torch.manual_seed(args.seed)
             t1 = time.time()
@@ -344,10 +362,14 @@ def run_torch(D):
             timing["vae_stage1"] = time.time() - t1
             ztr = Z[torch.from_numpy(tr_np).to(dev)]
             T, losses = [(Z - ztr.mean(0)) / (ztr.std(0) + 1e-6)], LOSSES
+            with torch.no_grad():
+                zf = vae.encode(torch.from_numpy(D["fake"]["X"]).to(dev))[0]
+            TF = [(zf - ztr.mean(0)) / (ztr.std(0) + 1e-6)]
             print(f"vae stage 1: {len(h['val_recon'])} epochs, val recon {h['val_recon'][-1]:.3f}, "
                   f"{h['active_dims']}/{args.vae_latent} active latent dims, {timing['vae_stage1']:.0f} s", flush=True)
         else:
             T = [torch.from_numpy(D[k]).to(dev) for k in ("C", "mask", "G")]
+            TF = [torch.from_numpy(D["fake"][k]).to(dev) for k in ("C", "mask", "G")]
             losses = [l for l in args.pfn_losses.split(",") if l]
         for wname in WEIGHTS:
             for loss in losses:
@@ -361,11 +383,14 @@ def run_torch(D):
                 preds[key] = (D["pt_sub"][te_np] + D["r_mean"] + D["r_std"] * out[:, 0]).astype(np.float32)
                 if loss == "gnll":
                     sigmas[key] = (D["r_std"] * np.exp(0.5 * np.clip(out[:, 1], -9, 5))).astype(np.float32)
+                if len(D["fake"]["X"]):
+                    of = predict(model, TF, torch.arange(len(D["fake"]["X"]), device=dev)).cpu().numpy()
+                    fake_preds[key] = (D["fake"]["pt_sub"] + D["r_mean"] + D["r_std"] * of[:, 0]).astype(np.float32)
                 timing[key] = time.time() - t1
                 print(f"{key}: {len(hist[key]['val'])} epochs (best {hist[key]['best'] + 1}), {timing[key]:.0f} s",
                       flush=True)
-        save_part(m, D, hist, preds, sigmas, timing)
-        del T
+        save_part(m, D, hist, preds, sigmas, timing, fake_preds)
+        del T, TF
         if dev.type == "mps":
             torch.mps.empty_cache()
 
@@ -394,6 +419,7 @@ if not args.plot_only:
 import matplotlib.pyplot as plt  # noqa: E402
 
 preds, sigmas, histories, timing, info, truth, pt_sub = {}, {}, {}, {}, None, None, None
+fake_preds, fake_pt_sub = {}, None
 for pj in sorted(partdir.glob("*.json")):
     with open(pj) as fi:
         part = json.load(fi)
@@ -407,6 +433,10 @@ for pj in sorted(partdir.glob("*.json")):
             preds[k[6:]] = z[k].astype(np.float64)
         elif k.startswith("sigma__"):
             sigmas[k[7:]] = z[k].astype(np.float64)
+        elif k.startswith("fakepred__"):
+            fake_preds[k[10:]] = z[k].astype(np.float64)
+        elif k == "fake_pt_sub":
+            fake_pt_sub = z[k].astype(np.float64)
     histories.update(part["histories"])
     timing.update(part["timing"])
 if truth is None:
@@ -416,6 +446,7 @@ preds = {"area": pt_sub, **preds}
 PT_BINS = np.array([5, 10, 20, 30, 40, 50, 60, 80, 100, 130, 200], float)
 PT_BINS = PT_BINS[PT_BINS >= info["pt_range"][0] - 1e-6]
 EVAL = args.eval_pt_min
+info["eval_pt_min"] = EVAL
 DPT_BINS = np.arange(-30, 32.5, 2.5)
 dpt = pt_sub - truth  # what is left of the background after rho*A subtraction, plus jet reconstruction effects
 info["dpt_rms"], info["dpt_width"] = float(dpt.std()), float(0.5 * np.subtract(*np.percentile(dpt, [84, 16])))
@@ -486,6 +517,19 @@ if "has_reco" in t:
                 ("pT_raw >= 30, pT_sub >= 30", reco & (t["pt_sub"] >= 30)),
                 ("pT_raw >= 30, lead > 5", reco & (l0 > 5)), ("pT_raw >= 30, lead > 7", reco & (l0 > 7)),
                 ("pT_raw >= 30, pT_sub >= 30, lead > 5", reco & (t["pt_sub"] >= 30) & (l0 > 5))]
+    # cut on the model pT instead of pT_sub: the models are also applied to the UE-only analysis jets
+    fk_rows = np.where(te_ev & (t["has_reco"] == 1) & (t["matched"] == 0))[0]
+    if fake_pt_sub is not None and len(fake_pt_sub) == len(fk_rows) and np.allclose(fake_pt_sub, t["pt_sub"][fk_rows]):
+        m_rows = np.where(tsel)[0]
+        for key in sorted(fake_preds):
+            if key.split("_")[1] != args.compare_loss:
+                continue
+            c = np.zeros(len(t["split"]), bool)
+            c[m_rows[preds[key] >= 30]] = True
+            c[fk_rows[fake_preds[key] >= 30]] = True
+            variants.append((f"pT_raw >= 30, {key} pT >= 30", c))
+    elif fake_preds:
+        print("UE-only predictions do not match the input file, model-pT selection skipped")
     for name, c in variants:
         info["selection"].append({
             "cut": name, "n_events": int(te_ev.sum()), "n_selected": int(c.sum()),
@@ -528,7 +572,7 @@ if info["selection"]:
                  f"fraction, fraction with pT_true >= {EVAL:.0f}, fraction of truth analysis jets found")
     for e in info["selection"]:
         f3 = [("-" if e[k] is None else f"{e[k]:.3f}") for k in ("ue_only", "pt_true_ge_eval", "truth_ana_found")]
-        lines.append(f"  {e['cut']:38s} {e['n_selected']:7d}  " + "  ".join(f3))
+        lines.append(f"  {e['cut']:46s} {e['n_selected']:7d}  " + "  ".join(f3))
 lines.append("RMSE, MAE, median, mean, width = (q84 - q16)/2 of pT_pred - pT_true in GeV/c; cover = fraction within the "
              "predicted sigma (gnll only, 0.68 if calibrated)")
 (outdir / "summary.txt").write_text("\n".join(lines) + "\n")
