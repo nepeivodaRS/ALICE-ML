@@ -24,6 +24,7 @@
 #include "TCanvas.h"
 #include "TColor.h"
 #include "TFile.h"
+#include "TAxis.h"
 #include "TH1F.h"
 #include "TH2D.h"
 #include "THStack.h"
@@ -437,6 +438,12 @@ void StyleLegoAxes(TH1 *frame)
     a->SetNdivisions(505);
     a->CenterTitle();
   }
+  // phi in multiples of pi/2: exactly four divisions (no optimisation), labels replaced
+  TAxis *ay = frame->GetYaxis();
+  ay->SetTitle("#it{#varphi}");
+  ay->SetNdivisions(204, kFALSE);
+  const char *piLabels[5] = {"0", "#pi/2", "#pi", "3#pi/2", "2#pi"};
+  for (int k = 0; k < 5; ++k) ay->ChangeLabel(k + 1, -1, -1, -1, -1, -1, piLabels[k]);
   frame->GetXaxis()->SetTitleOffset(2.2);
   frame->GetYaxis()->SetTitleOffset(2.2);
   frame->GetZaxis()->SetTitleOffset(1.5);
