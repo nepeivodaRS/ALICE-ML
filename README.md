@@ -12,7 +12,7 @@ Toolchain: Pythia 8.317, FastJet 3.5.1, ROOT 6.30 (C++) for generation, jet find
 ## Layout
 
 ```
-ml/          Python: config, models, XGBoost, VAE + MLP
+ml/          Python: config, models, XGBoost, VAE + MLP, jet pT regression (jet_pt_regression.py)
 ml/legacy/   earlier MLP / VAE / CNN pipeline (pre 2026-12-02) and its plotting script
 sim/         C++: Pythia generators, ROOT event classes, dataset builders, Makefile
 macros/      ROOT macros: hard vs soft QA plots, 3D event display
@@ -71,6 +71,24 @@ python ml/train_vae.py    --input ml_dataset20.root
 # Quick test on a subsample
 python ml/train_vae.py --input ml_dataset20.root --max-entries 50000 --epochs 200 --stage2-epochs 200
 ```
+
+### Jet pT regression: reco jet -> true pp jet pT
+
+```bash
+make -C sim jet_dataset                    # needs FastJet with the area tools (fastjettools)
+sim/run_jet_dataset.sh 60                  # -> $ALICE_ML_DATA/jet_dataset/jet_dataset_N60.root, 1M hard events, 9 jobs
+sim/run_jet_dataset.sh -120                # N uniform in [1, 120] per event -> jet_dataset_Nmix120.root
+python ml/jet_pt_regression.py --input jet_dataset/jet_dataset_N60.root     # area baseline, XGBoost, MLP, VAE + MLP, PFN
+python ml/jet_pt_summary.py                # compares the datasets
+```
+
+`sim/jet_dataset.cc` keeps every pp jet (anti-kT R = 0.4, charged particles, |eta| < 0.9, pT > 0.15 GeV/c), embeds it into
+N random soft events (disjoint soft pools for train / validation / test), reclusters with active areas, estimates rho and
+stores, per matched jet, reco-level inputs and the true pp jet pT as the target. `ml/jet_pt_regression.py` trains every
+model on the residual pT_true - (pT_raw - rho A) with MSE, Huber, MAE and Gaussian NLL losses and natural or flat pT
+weights, and plots learning curves, bias and resolution vs pT_true and the losses vs dpT = pT_raw - rho A - pT_true.
+It supersedes `bdt_residual.py` and `train_vae.py`, which use the generator-level soft pT in the cone as an input and
+predict the embedded jet pT.
 
 The datasets currently in `pp_simulations/` (`ml_dataset{20,60,100}.root`) predate the `pt_soft_sum_R06` branch, so `bdt_residual.py` and `train_vae.py` need a regenerated dataset (step 2). `ml/legacy/train_nn.py` runs on the old files.
 

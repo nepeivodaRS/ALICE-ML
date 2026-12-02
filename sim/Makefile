@@ -17,7 +17,7 @@ PYTHIA_PREFIX ?= $(HOME)/software/pythia8317-install
 PYFLAGS   := -I$(PYTHIA_PREFIX)/include
 PYLIBS    := -L$(PYTHIA_PREFIX)/lib -Wl,-rpath,$(PYTHIA_PREFIX)/lib -lpythia8 -ldl
 
-DATASETS  := ml_dataset cosmos_dataset randomcone_dataset
+DATASETS  := ml_dataset cosmos_dataset randomcone_dataset jet_dataset
 
 all: libRootEvent.so $(DATASETS)
 

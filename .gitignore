@@ -23,6 +23,7 @@ sim/pp_soft
 sim/ml_dataset
 sim/cosmos_dataset
 sim/randomcone_dataset
+sim/jet_dataset
 Makefile.inc
 
 # Job logs
