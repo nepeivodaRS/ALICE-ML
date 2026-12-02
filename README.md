@@ -12,7 +12,7 @@ Toolchain: Pythia 8.317, FastJet 3.5.1, ROOT 6.30 (C++) for generation, jet find
 ## Layout
 
 ```
-ml/          Python: config, models, XGBoost, VAE + MLP, jet pT regression (jet_pt_regression.py)
+ml/          Python: config, models, embedding surrogate (embedding_surrogate.py), jet pT regression (jet_pt_regression.py)
 ml/legacy/   earlier MLP / VAE / CNN pipeline (pre 2026-12-02) and its plotting script
 sim/         C++: Pythia generators, ROOT event classes, dataset builders, Makefile
 macros/      ROOT macros: hard vs soft QA plots, 3D event display
@@ -76,7 +76,28 @@ python ml/train_vae.py    --input ml_dataset20.root
 python ml/train_vae.py --input ml_dataset20.root --max-entries 50000 --epochs 200 --stage2-epochs 200
 ```
 
-### Jet pT regression: reco jet -> true pp jet pT
+### Embedding surrogate: pp jet -> jet in the Pb-Pb-like event (main study)
+
+```bash
+make -C sim response_dataset               # needs FastJet with the area tools (fastjettools)
+sim/run_response_dataset.sh 100            # -> $ALICE_ML_DATA/response_dataset/response_dataset_N100.root, 1M hard events, 9 jobs
+sim/run_response_dataset.sh -120           # N uniform in [1, 120] per event -> response_dataset_Nmix120.root
+python ml/embedding_surrogate.py --input response_dataset/response_dataset_N100.root
+python ml/embedding_surrogate_summary.py   # compares the background levels, embedding CPU cost from the logs
+```
+
+The goal of the project is a surrogate for embedding: learn P(pT_PbPb | pT_pp, jet features, event features) from an
+embedded sample and generate response matrices without embedding. `sim/response_dataset.cc` writes one row per pp jet
+(anti-kT R = 0.4, charged particles, |eta| < 0.9, pT > 0.15 GeV/c, jets with pT > 5 GeV/c in |eta| < 0.5) with its
+properties (multiplicity, leading-particle fractions, girth, pTD, mass, constituents), the properties of the background
+event alone (N soft events: rho, sigma, multiplicity, summed pT, one random cone) and the closest jet of the embedded
+event within DeltaR < 0.2 (pT_raw, area, rho, pT_sub = pT_raw - rho A). `ml/embedding_surrogate.py` learns the
+response y = pT_sub - pT_pp of the found jets and the probability to find the jet, with random-cone smearing and the
+binned embedding response as baselines and a Gaussian MLP, a mixture density network, a conditional normalising flow
+(rational-quadratic spline) and a diffusion model, then compares distributions, response matrices, calibration (PIT),
+the folded spectrum and the generation time with the test embedding.
+
+### Earlier study: jet pT regression, reco jet -> true pp jet pT (inverse direction)
 
 ```bash
 make -C sim jet_dataset                    # needs FastJet with the area tools (fastjettools)
@@ -97,9 +118,13 @@ dpT = pT_raw - rho A - pT_true, and applies the models to the UE-only analysis j
 It supersedes `bdt_residual.py` and `train_vae.py`, which use the generator-level soft pT in the cone as an input and
 predict the embedded jet pT.
 
-The analysis note (`docs/analysis_note/analysis_note.tex`) describes every step, cut, formula and model with the
-figures: `python docs/analysis_note/make_tables.py` copies the latest figures and numbers from `output/`, then
-`latexmk -pdf analysis_note.tex` in `docs/analysis_note/`.
+The analysis note (`docs/analysis_note/analysis_note.tex`) describes the surrogate study (and, in an appendix, this
+inverse study) with every step, cut, formula and model: `python docs/analysis_note/make_tables.py` copies the latest
+figures and numbers from `output/`, then `latexmk -pdf analysis_note.tex` in `docs/analysis_note/`. The full note on
+the inverse study is the version at commit 723f5d4. The bibliography follows the thesis workflow: Zotero is the source
+of truth, and `docs/analysis_note/references.bib` is the Better BibLaTeX auto-export of the Zotero collection
+`ALICE-ML - jet embedding surrogate/workflow/cited` (do not edit it by hand; add a reference to that collection and
+cite its citation key). `bibstyle.tex` holds the biblatex setup copied from the thesis.
 
 The datasets currently in `pp_simulations/` (`ml_dataset{20,60,100}.root`) predate the `pt_soft_sum_R06` branch, so `bdt_residual.py` and `train_vae.py` need a regenerated dataset (step 2). `ml/legacy/train_nn.py` runs on the old files.
 

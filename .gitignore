@@ -24,6 +24,7 @@ sim/ml_dataset
 sim/cosmos_dataset
 sim/randomcone_dataset
 sim/jet_dataset
+sim/response_dataset
 Makefile.inc
 
 # Job logs
