@@ -4,7 +4,8 @@ Reads output/embedding_surrogate/response_dataset_<tag>/results.json written by 
 production logs of sim/run_response_dataset.sh (CPU time of the embedding). Writes to
 output/embedding_surrogate/summary/: vs_nsoft.pdf (distance to the embedding against the number of soft events, fixed-N
 models and the one model trained on the mixed sample), y_vs_pt_all_N.pdf (median and width of the response against
-the pp-jet pT for every background level) and summary.json (also the embedding cost per jet).
+the pp-jet pT for every background level), vs_train_size.pdf (N = 100 trained on a fraction of the embedded
+events) and summary.json (also the embedding cost per jet). Figure style: ml/plot_style.py.
 
 Usage: python ml/embedding_surrogate_summary.py
 """
@@ -48,13 +49,11 @@ for t in TAGS:
                    "events": events, "pp_jets": rows}
 print("embedding cost (one CPU core):", {t: f"{c['ms_per_pp_jet']:.2f} ms per pp jet" for t, c in cost.items()})
 
-import matplotlib.pyplot as plt  # noqa: E402
+import plot_style as ps  # noqa: E402
+from matplotlib.ticker import FormatStrFormatter, LogLocator, NullFormatter  # noqa: E402
+from plot_style import COLOR, NAME, PTLAB, WIDTHLAB  # noqa: E402
 
-COLOR = {"embedding": "k", "rc": "0.55", "binned": "#56B4E9", "gauss": "#E69F00", "mdn": "#009E73", "flow": "#0072B2",
-         "flow_pt": "#CC79A7", "diffusion": "#D55E00"}
-NAME = {"embedding": "embedding (test)", "rc": r"random-cone $\delta p_\mathrm{T}$", "binned": "binned embedding (train)",
-        "gauss": "Gaussian MLP", "mdn": "mixture density net", "flow": "normalising flow", "flow_pt": "flow, pT + event only",
-        "diffusion": "diffusion model"}
+ps.apply()
 fixed = [t for t in TAGS if TAGS[t] and t in res]
 models = [m for m in NAME if m != "embedding" and any(m in res[t]["metrics"] for t in res)]
 summary = {"cost": cost, "per_tag": {}}
@@ -66,60 +65,65 @@ for t, r in res.items():
 with open(outdir / "summary.json", "w") as f:
     json.dump(summary, f, indent=1)
 
+MEDLAB = r"median of $y$ " + ps.GEV
 if fixed or "Nmix120" in res:
-    fig, axs = plt.subplots(1, 3, figsize=(15, 4.3))
-    for k, (key, lab) in enumerate([("w1", "Wasserstein-1 distance to embedding (GeV/c)"),
-                                    ("width", r"$(q_{84}-q_{16})/2$ of y (GeV/c)"), ("median", "median of y (GeV/c)")]):
+    # median, width and W1 against N: markers for the models trained at one fixed N (slightly shifted in N so that
+    # they do not hide each other), dashed lines for the one model trained on the mixed sample, in slices of N
+    mix = res.get("Nmix120", {}).get("metrics", {})
+    nsc = [0.5 * (a + b) for a, b in res["Nmix120"]["info"]["nsoft_slices"]] if mix else []
+    fig, axs = ps.figure(1, 3, 2.9)
+    for k, (key, lab) in enumerate([("median", MEDLAB), ("width", WIDTHLAB),
+                                    ("w1", r"$W_1$ to the embedding " + ps.GEV)]):
         ax = axs[k]
         if key != "w1":
-            ax.plot([TAGS[t] for t in fixed], [res[t]["metrics"]["embedding"]["all"][key] for t in fixed], "ks", ms=8,
-                    label="embedding, fixed N")
-        for m in models:
-            xs = [TAGS[t] for t in fixed if m in res[t]["metrics"]]
-            ys = [res[t]["metrics"][m]["w1"] if key == "w1" else res[t]["metrics"][m]["all"][key] for t in fixed
-                  if m in res[t]["metrics"]]
-            ax.plot(xs, ys, "o", color=COLOR[m], ms=6, label=f"{NAME[m]}, fixed N")
-            if "Nmix120" in res and m in res["Nmix120"]["metrics"] and "vs_nsoft" in res["Nmix120"]["metrics"][m]:
-                sl = res["Nmix120"]["info"]["nsoft_slices"]
-                c = [0.5 * (a + b) for a, b in sl]
-                mm = res["Nmix120"]["metrics"][m]
-                ys = mm["w1_vs_nsoft"] if key == "w1" else [v[key] for v in mm["vs_nsoft"]]
-                ax.plot(c, ys, "--", color=COLOR[m], lw=1.2)
-        if key != "w1" and "Nmix120" in res and "vs_nsoft" in res["Nmix120"]["metrics"]["embedding"]:
-            sl = res["Nmix120"]["info"]["nsoft_slices"]
-            ax.plot([0.5 * (a + b) for a, b in sl], [v[key] for v in res["Nmix120"]["metrics"]["embedding"]["vs_nsoft"]],
-                    "k-", lw=2, label="embedding, mixed N")
-        ax.set_xlabel(r"number of soft events $N_\mathrm{soft}$")
+            ax.plot([TAGS[t] for t in fixed], [res[t]["metrics"]["embedding"]["all"][key] for t in fixed], "ks", ms=4)
+            if "vs_nsoft" in mix.get("embedding", {}):
+                ax.plot(nsc, [v[key] for v in mix["embedding"]["vs_nsoft"]], "k-", lw=1.6)
+        for j, m in enumerate(models):
+            dx = 1.2 * (j - (len(models) - 1) / 2)
+            pts = [(TAGS[t] + dx, res[t]["metrics"][m]["w1"] if key == "w1" else res[t]["metrics"][m]["all"][key])
+                   for t in fixed if m in res[t]["metrics"]]
+            if pts:
+                ax.plot(*zip(*pts), "o", color=COLOR[m], ms=3.5)
+            if "vs_nsoft" in mix.get(m, {}):
+                ys = mix[m]["w1_vs_nsoft"] if key == "w1" else [v[key] for v in mix[m]["vs_nsoft"]]
+                ax.plot(nsc, ys, "--", color=COLOR[m], lw=1.0)
+        if key == "w1":
+            ax.set_yscale("log")
+        ax.set_xlabel(r"number of soft events $N$")
         ax.set_ylabel(lab)
-        ax.grid(alpha=0.3)
-    axs[1].legend(fontsize=7, frameon=False, ncol=1)
-    fig.suptitle("markers: one model per fixed N; dashed: one model trained on the mixed sample, in slices of N", fontsize=10)
-    fig.tight_layout()
+    handles = [ps.line("k", "-", "s", 1.6, NAME["embedding"])] + [ps.line(COLOR[m], "--", "o", 1.0, NAME[m])
+                                                                   for m in models]
+    handles += [ps.line("0.4", "none", "o", label="one model per fixed $N$"),
+                ps.line("0.4", "--", None, 1.0, "one model, mixed sample")]
+    ps.legend_below(fig, handles, [h.get_label() for h in handles])
     fig.savefig(outdir / "vs_nsoft.pdf")
     config.save_figure(fig, args, "vs_nsoft")
 
 if fixed:
-    fig, axs = plt.subplots(1, 2, figsize=(12, 4.3))
-    shades = {"N20": 0.35, "N60": 0.65, "N100": 1.0}
+    # median and width against pT_pp for every fixed N: colour for N, line style for embedding / flow / random cone
+    NCOL = {"N20": "#35B779", "N60": "#31688E", "N100": "#440154"}
+    STY = {"embedding": ("-", "o", 1.4), "flow": ("--", None, 1.1), "rc": (":", None, 1.1)}
+    fig, axs = ps.figure(1, 2, 2.7)
     for t in fixed:
         r = res[t]
         b = np.array(r["info"]["pt_bins"])
         c = 0.5 * (b[1:] + b[:-1])
         for k, key in enumerate(("median", "width")):
-            for m, ls in (("embedding", "-"), ("flow", "--"), ("rc", ":")):
-                if m not in r["metrics"]:
-                    continue
-                axs[k].plot(c, [v[key] for v in r["metrics"][m]["vs_pt"]], ls, marker="o", ms=3, color=COLOR[m],
-                            alpha=shades[t], label=f"{NAME[m]}, N = {TAGS[t]}")
-    for ax, lab in zip(axs, ("median of y (GeV/c)", r"$(q_{84}-q_{16})/2$ of y (GeV/c)")):
+            for m, (ls, mk, lw) in STY.items():
+                if m in r["metrics"]:
+                    axs[k].plot(c, [v[key] for v in r["metrics"][m]["vs_pt"]], ls=ls, marker=mk, ms=2.5, lw=lw,
+                                color=NCOL[t])
+    for ax, lab in zip(axs, (MEDLAB, WIDTHLAB)):
         ax.set_xscale("log")
-        ax.set_xlabel(r"$p_\mathrm{T}^\mathrm{pp}$ (GeV/c)")
+        ax.set_xlabel(PTLAB)
         ax.set_ylabel(lab)
-        ax.grid(alpha=0.3)
-    axs[1].legend(fontsize=7, frameon=False, ncol=3)
-    fig.tight_layout()
+    handles = [ps.line(NCOL[t], "-", None, 2.0, f"$N = {TAGS[t]}$") for t in fixed]
+    handles += [ps.line("0.3", ls, mk, lw, NAME[m]) for m, (ls, mk, lw) in STY.items()]
+    ps.legend_below(fig, handles, [h.get_label() for h in handles], ncol=len(handles))
     fig.savefig(outdir / "y_vs_pt_all_N.pdf")
     config.save_figure(fig, args, "y_vs_pt_all_N")
+
 # how much embedding the surrogate needs: N = 100 trained on a fraction of the embedded events, several seeds (the
 # seed changes the subsample and the initialisation); points: mean over seeds, bars: standard deviation
 fr = {}
@@ -142,28 +146,32 @@ if len(fr) > 1:
     with open(outdir / "summary.json", "w") as fo:
         json.dump(summary, fo, indent=1)
     full = res.get("N100", fr[1.0][0])["metrics"]["embedding"]
-    fig, axs = plt.subplots(1, 4, figsize=(19, 4.2))
-    for ax, (key, lab) in zip(axs, [("w1", "Wasserstein-1 distance to embedding (GeV/c)"), ("ks", "KS distance"),
-                                    ("tv", "total variation, response-matrix columns"), ("pit_ks", "PIT KS distance")]):
-        for m in ("binned", "gauss", "mdn", "flow", "flow_pt", "diffusion"):
+    fig, axs = ps.figure(2, 2, 4.2, sharex=True)
+    TR_M = [m for m in ("binned", "gauss", "mdn", "flow", "flow_pt", "diffusion") if m in models]
+    for ax, (key, lab) in zip(axs.flat, [("w1", r"$W_1$ to the embedding " + ps.GEV), ("ks", "KS distance"),
+                                         ("tv", "total variation of the columns"), ("pit_ks", "PIT KS distance")]):
+        for j, m in enumerate(TR_M):
             pts = [(n, *agg(f, m, key)[:2]) for f, n in zip(fracs, ntr) if agg(f, m, key)[2]]
             if len(pts) > 1:
                 x, y, e = map(np.array, zip(*pts))
-                ax.errorbar(x * (1 + 0.04 * (list(NAME).index(m) - 4)), y, yerr=e, fmt="-o", ms=4, capsize=2,
-                            color=COLOR[m], label=NAME[m])
+                ax.errorbar(x * (1 + 0.05 * (j - (len(TR_M) - 1) / 2)), y, yerr=e, fmt="-o", ms=2.5, lw=0.9,
+                            capsize=1.5, elinewidth=0.7, color=COLOR[m], label=NAME[m])
         floor = {"w1": full.get("w1_floor"), "ks": full.get("ks_floor"),
                  "tv": float(np.mean(full["tv_floor_vs_pt"][1:]))}.get(key)
         if floor:
-            ax.axhline(floor, color="k", ls=":", label="statistical floor (test)")
+            ax.axhline(floor, color="k", ls=":", lw=1.2, label="statistical floor")
         ax.set_xscale("log")
-        ax.set_yscale("log")
-        ax.set_xlabel("embedded jets used for training")
+        ax.set_xlim(min(ntr) / 1.6, max(ntr) * 1.6)
+        if key != "tv":  # the TV spans less than a factor of two: linear
+            ax.set_yscale("log")
+            ax.yaxis.set_major_locator(LogLocator(subs=(1, 2, 5)))
+            ax.yaxis.set_major_formatter(FormatStrFormatter("%g"))
+            ax.yaxis.set_minor_formatter(NullFormatter())
         ax.set_ylabel(lab)
-        ax.grid(alpha=0.3, which="both")
-    axs[0].legend(fontsize=7, frameon=False)
-    fig.suptitle(r"$N_\mathrm{soft}$ = 100: models trained on a fraction of the embedded events, same test set; "
-                 "mean and spread over seeds", fontsize=10)
-    fig.tight_layout()
+    for ax in axs[1]:
+        ax.set_xlabel("matched embedded jets used for training")
+    h, l = axs[0, 0].get_legend_handles_labels()
+    ps.legend_below(fig, h[1:] + h[:1], l[1:] + l[:1])
     fig.savefig(outdir / "vs_train_size.pdf")
     config.save_figure(fig, args, "vs_train_size")
 print(f"wrote {outdir}")

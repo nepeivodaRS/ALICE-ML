@@ -84,6 +84,7 @@ sim/run_response_dataset.sh 100            # -> $ALICE_ML_DATA/response_dataset/
 sim/run_response_dataset.sh -120           # N uniform in [1, 120] per event -> response_dataset_Nmix120.root
 python ml/embedding_surrogate.py --input response_dataset/response_dataset_N100.root
 python ml/embedding_surrogate_summary.py   # compares the background levels, embedding CPU cost from the logs
+python ml/embedding_surrogate_plots.py --tag response_dataset_N100   # redraw the figures of one run, no training
 ```
 
 The goal of the project is a surrogate for embedding: learn P(pT_PbPb | pT_pp, jet features, event features) from an

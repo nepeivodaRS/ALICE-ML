@@ -10,6 +10,8 @@
 // Grey: hard-event particles outside the coloured jets. Light grey: soft-event particles outside them.
 // Analysis view (*_ana_*): only the analysis jet, i.e. among jets with total pT >= 30 GeV/c and |eta| < 2 the one
 // with the highest leading-particle pT (as in sim/jet_dataset.cc); khaki when it has no pp jet within DeltaR < 0.2.
+// jet_lego_ev<i>_ana_note: the four analysis panels for the analysis note, drawn at their printed size with large
+// legos, two short labels per panel and one legend below (generator and jet definition go into the caption).
 //
 // Run from the repository root with macros/run_jet_lego.sh, which sets include paths and loads
 // FastJet and sim/libRootEvent.so.
@@ -449,11 +451,15 @@ void StyleLegoAxes(TH1 *frame)
   frame->GetZaxis()->SetTitleOffset(1.5);
 }
 
-// Draws one panel into pad: lego on the left, context and legend on the right.
-void DrawPanel(TPad *pad, const Panel &p, double zMax)
+// Draws one panel into pad: lego on the left, context and legend on the right. compact: the lego fills the pad, with
+// two short lines of text above it and no legend (the note's overview has one legend for all panels).
+void DrawPanel(TPad *pad, const Panel &p, double zMax, bool compact = false)
 {
   pad->cd();
-  StylePad(pad, 0.11, 0.34, 0.04, 0.06);
+  if (compact)
+    StylePad(pad, 0.10, 0.03, 0.15, 0.07);
+  else
+    StylePad(pad, 0.11, 0.34, 0.04, 0.06);
   pad->SetTheta(kTheta);
   pad->SetPhi(kPhiView);
 
@@ -469,6 +475,32 @@ void DrawPanel(TPad *pad, const Panel &p, double zMax)
   stack->Draw("lego1 0");  // "0": empty cells are not drawn
   pad->Update();
   StyleLegoAxes(stack->GetHistogram());
+
+  if (compact) {
+    TString bkg, jet;
+    for (const auto &line : p.info)
+      if (line.BeginsWith("No background") || line.BeginsWith("+ ")) bkg = line;
+    for (const auto &l : p.layers)
+      if (l.label.BeginsWith("Analysis jet")) {
+        jet = l.label;
+        if (!l.sub.IsNull()) jet += " (" + l.sub + ")";
+      }
+    TString ev = "Hard event";
+    for (const auto &line : p.info)
+      if (line.BeginsWith("Hard-QCD event ")) ev = "Hard event " + line(15, line.Length());
+    bkg = bkg.BeginsWith("+ ") ? ev + " + " + bkg(2, bkg.Length()) : ev + ", no background";
+    auto *t = new TLatex();
+    t->SetNDC();
+    t->SetTextFont(43);
+    t->SetTextSize(kTextPx);
+    t->SetTextAlign(13);
+    t->DrawLatex(0.03, 0.975, bkg);
+    t->SetTextColor(kGray + 2);
+    t->DrawLatex(0.03, 0.975 - 1.3 * kTextPx / pad->GetWh() / pad->GetHNDC(), jet.IsNull() ? "No analysis jet" : jet);
+    pad->Modified();
+    pad->Update();
+    return;
+  }
 
   const double x1 = 0.665, x2 = 0.995, dy = 1.45 * kTextPx / pad->GetWh() / pad->GetHNDC();
   double y = 0.96;
@@ -666,6 +698,40 @@ void jet_lego(const char *hardPath, const char *softPath, const char *outDir = "
       all.Divide(2, 2, 0.001, 0.001);
       for (size_t k = 0; k < set->size(); ++k) DrawPanel(static_cast<TPad *>(all.cd(k + 1)), (*set)[k], zMax);
       Save(all, outDir, name);
+    }
+
+    // Overview for the analysis note: drawn at its printed size (text of kTextPx is about 8 pt when the canvas is
+    // printed 16.5 cm wide), the four legos large, one legend below them. The common context (generator, jet
+    // definition, selection) goes into the caption.
+    {
+      const TString name = Form("jet_lego_ev%lld_ana_note", pick.event);
+      TCanvas note("c_" + name, "", 1760, 1480);
+      auto *grid = new TPad("grid_" + name, "", 0, 0.06, 1, 1);
+      auto *strip = new TPad("strip_" + name, "", 0, 0, 1, 0.06);
+      grid->SetFillColor(0);
+      strip->SetFillColor(0);
+      grid->Draw();
+      strip->Draw();
+      grid->Divide(2, 2, 0.001, 0.001);
+      for (size_t k = 0; k < anaPanels.size() && k < 4; ++k)
+        DrawPanel(static_cast<TPad *>(grid->cd(k + 1)), anaPanels[k], zMax, true);
+      strip->cd();
+      auto *legend = new TLegend(0.01, 0.0, 0.99, 1.0);
+      legend->SetTextFont(43);
+      StyleLegend(legend, "", kTextPx);
+      legend->SetNColumns(4);
+      legend->SetMargin(0.12);
+      const std::vector<std::pair<const char *, const char *>> entries = {
+          {"_jet_hard", "Analysis jet: hard event"}, {"_jet_soft", "Analysis jet: soft events"},
+          {"_other", "Other hard-event particles"}, {"_ue", "Soft-event particles (UE)"}};
+      for (const auto &[suffix, lab] : entries)
+        for (const auto &l : anaPanels.back().layers)
+          if (TString(l.h->GetName()).EndsWith(suffix)) {
+            legend->AddEntry(l.h, lab, "f");
+            break;
+          }
+      legend->Draw();
+      Save(note, outDir, name);
     }
   }
 
