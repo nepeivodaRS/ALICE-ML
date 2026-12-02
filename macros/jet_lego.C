@@ -74,6 +74,7 @@ const double kLeadPtMin = 30.;  // leading hard jet pT >= 30 GeV/c ...
 const double kLeadEtaMax = 2.;  // ... and |eta| < 2, otherwise no soft events are consumed
 const double kMatchR = 0.2;
 const int kNSoft[3] = {20, 60, 100};
+const char *kSqrtS = "13.6";  // Beams:eCM in sim/pp_hard.cc and sim/pp_soft.cc; update if regenerated
 
 // Display
 const double kEtaMax = 2.5;
@@ -102,6 +103,8 @@ struct Clustering {
 struct Layer {
   TH2D *h;
   TString label;  // empty: not in the legend
+  TString sub;    // optional text line under the entry
+  Layer(TH2D *hist = nullptr, TString l = "", TString s = "") : h(hist), label(l), sub(s) {}
 };
 
 struct Panel {
@@ -115,7 +118,7 @@ struct Summary {
   Long64_t event, accepted;
   TString kind;
   int nSoft;
-  double ppPt, embPt, dR, softPtInJet;
+  double ppPt, embPt, dR, softPtInJet, ppLead, embLead;
   TString datasetCheck;
 };
 
@@ -147,6 +150,16 @@ bool PassesDatasetSelection(const std::vector<fastjet::PseudoJet> &jets)
 {
   return !jets.empty() && jets[0].pt() >= kLeadPtMin && std::abs(jets[0].eta()) < kLeadEtaMax;
 }
+
+// pT of the leading constituent (pt_leading in the ML datasets).
+double LeadingPt(const fastjet::PseudoJet &jet)
+{
+  double m = 0.;
+  for (const auto &k : jet.constituents()) m = std::max(m, k.pt());
+  return m;
+}
+
+TString LeadingLabel(double pt) { return Form("leading particle %.1f GeV/#it{c}", pt); }
 
 // Indices of the truth jets that get a colour.
 std::vector<int> SignalJets(const std::vector<fastjet::PseudoJet> &jets)
@@ -219,7 +232,7 @@ double StackMax(const Panel &p)
 
 std::vector<TString> CommonInfo()
 {
-  return {"PYTHIA 8, pp #sqrt{#it{s}} = 13.6 TeV", "Anti-#it{k}_{T}, #it{R} = 0.4"};
+  return {Form("PYTHIA 8, pp #sqrt{#it{s}} = %s TeV", kSqrtS), "Anti-#it{k}_{T}, #it{R} = 0.4"};
 }
 
 Panel TruthPanel(Long64_t event, const Clustering &c, const std::vector<int> &sig)
@@ -241,7 +254,8 @@ Panel TruthPanel(Long64_t event, const Clustering &c, const std::vector<int> &si
 
   p.layers.push_back({other, ""});
   for (size_t r = 0; r < sig.size(); ++r)
-    p.layers.push_back({jet[r], Form("Jet %zu: %.1f GeV/#it{c}", r + 1, c.jets[sig[r]].pt())});
+    p.layers.push_back({jet[r], Form("Jet %zu: %.1f GeV/#it{c}", r + 1, c.jets[sig[r]].pt()),
+                        LeadingLabel(LeadingPt(c.jets[sig[r]]))});
   p.layers.push_back({other, "Other hard-event particles"});
   return p;
 }
@@ -292,10 +306,14 @@ Panel EmbeddedPanel(Long64_t event, int nSoft, const Clustering &truth, const st
   p.layers.push_back({other, ""});
   for (size_t r = 0; r < sig.size(); ++r) {
     p.layers.push_back({jetSoft[r], ""});
-    if (match[r] >= 0)
+    if (match[r] >= 0) {
+      // "(pp ...)" only when a soft-event particle became the leading constituent
+      const double lead = LeadingPt(emb.jets[match[r]]), leadPP = LeadingPt(truth.jets[sig[r]]);
+      TString leadText = LeadingLabel(lead);
+      if (std::abs(lead - leadPP) > 1e-9) leadText += Form(" (pp %.1f)", leadPP);
       p.layers.push_back({jetHard[r], Form("Jet %zu: %.1f GeV/#it{c} (pp %.1f)", r + 1, emb.jets[match[r]].pt(),
-                                           truth.jets[sig[r]].pt())});
-    else
+                                           truth.jets[sig[r]].pt()), leadText});
+    } else
       p.layers.push_back({jetHard[r], Form("Jet %zu: no match (pp %.1f)", r + 1, truth.jets[sig[r]].pt())});
   }
   if (!sig.empty()) p.layers.push_back({jetSoft[0], "Lighter shade: UE in the jet"});
@@ -354,13 +372,16 @@ void DrawPanel(TPad *pad, const Panel &p, double zMax)
   y -= dy * (p.info.size() + 0.6);
 
   int nEntries = 0;
-  for (const auto &l : p.layers) nEntries += !l.label.IsNull();
+  for (const auto &l : p.layers) nEntries += !l.label.IsNull() + !l.sub.IsNull();
   auto *legend = new TLegend(x1, y - dy * nEntries, x2, y);
   legend->SetTextFont(43);
   StyleLegend(legend, "", kTextPx);
   legend->SetMargin(0.12);
   for (const auto &l : p.layers)
-    if (!l.label.IsNull()) legend->AddEntry(l.h, l.label, "f");
+    if (!l.label.IsNull()) {
+      legend->AddEntry(l.h, l.label, "f");
+      if (!l.sub.IsNull()) legend->AddEntry(static_cast<TObject *>(nullptr), "#color[" + TString::Itoa(kGray + 2, 10) + "]{" + l.sub + "}", "");
+    }
   legend->Draw();
 
   pad->Modified();
@@ -372,8 +393,8 @@ void Save(TCanvas &c, const TString &outDir, const TString &name)
   for (const char *ext : {"pdf", "png"}) c.SaveAs(Form("%s/%s.%s", outDir.Data(), name.Data(), ext));
 }
 
-// Finds ppTruth of this event in ml_dataset<N>.root and compares PbPbtruth with the display.
-TString CheckDataset(const TString &pattern, int nSoft, Long64_t accepted, double ppPt, double embPt)
+// Finds ppTruth of this event in ml_dataset<N>.root and compares PbPbtruth and pt_leading with the display.
+TString CheckDataset(const TString &pattern, int nSoft, Long64_t accepted, double ppPt, double embPt, double ppLead)
 {
   if (pattern.IsNull()) return "";
   const TString path = Form(pattern.Data(), nSoft);
@@ -382,18 +403,21 @@ TString CheckDataset(const TString &pattern, int nSoft, Long64_t accepted, doubl
   TTree *t = nullptr;
   if (f) f->GetObject("t", t);
   if (!t) return "no tree t";
-  double ppTruth = 0., pbpbTruth = 0.;
+  double ppTruth = 0., pbpbTruth = 0., ptLeading = 0.;
   t->SetBranchStatus("*", false);
   t->SetBranchStatus("ppTruth", true);
   t->SetBranchStatus("PbPbtruth", true);
+  t->SetBranchStatus("pt_leading", true);
   t->SetBranchAddress("ppTruth", &ppTruth);
   t->SetBranchAddress("PbPbtruth", &pbpbTruth);
+  t->SetBranchAddress("pt_leading", &ptLeading);
   // Entry index = accepted index minus the earlier events that failed the DeltaR < 0.2 match.
   for (Long64_t e = std::min(accepted, t->GetEntries() - 1); e >= std::max<Long64_t>(0, accepted - 2000); --e) {
     t->GetEntry(e);
     if (std::abs(ppTruth - ppPt) < 1e-9 * ppPt) {
-      const bool same = std::abs(pbpbTruth - embPt) < 1e-9 * pbpbTruth;
-      return Form("entry %lld, PbPbtruth %.4f %s", e, pbpbTruth, same ? "(identical)" : "(DIFFERENT)");
+      const bool same = std::abs(pbpbTruth - embPt) < 1e-9 * pbpbTruth && std::abs(ptLeading - ppLead) < 1e-9 * ppLead;
+      return Form("entry %lld, PbPbtruth %.4f, pt_leading %.4f %s", e, pbpbTruth, ptLeading,
+                  same ? "(identical)" : "(DIFFERENT)");
     }
   }
   return "ppTruth not found near the expected entry";
@@ -499,14 +523,16 @@ void jet_lego(const char *hardPath, const char *softPath, const char *outDir = "
       std::vector<int> match;
       panels.push_back(EmbeddedPanel(pick.event, nSoft, *truth, sig, *emb, match));
 
-      Summary s{pick.event, pick.accepted, pick.kind, nSoft, truth->jets[0].pt(), -1., -1., 0., ""};
+      Summary s{pick.event, pick.accepted, pick.kind, nSoft, truth->jets[0].pt(), -1., -1., 0.,
+                LeadingPt(truth->jets[0]), -1., ""};
       if (match[0] >= 0) {
         const auto &j = emb->jets[match[0]];
         s.embPt = j.pt();
         s.dR = truth->jets[0].delta_R(j);
+        s.embLead = LeadingPt(j);
         for (const auto &k : j.constituents())
           if (emb->tracks[k.user_index()].soft) s.softPtInJet += k.pt();
-        s.datasetCheck = CheckDataset(datasetPattern, nSoft, pick.accepted, s.ppPt, s.embPt);
+        s.datasetCheck = CheckDataset(datasetPattern, nSoft, pick.accepted, s.ppPt, s.embPt, s.ppLead);
       } else {
         s.datasetCheck = "leading jet not matched (event absent from the dataset)";
       }
@@ -530,12 +556,14 @@ void jet_lego(const char *hardPath, const char *softPath, const char *outDir = "
   }
 
   std::ofstream txt(Form("%s/jet_lego_summary.txt", outDir));
-  const TString header = "event  accepted  kind         N    pp jet pT  embedded pT  dR      soft pT in jet  dataset check";
+  const TString header =
+      "event  accepted  kind         N    pp jet pT  embedded pT  dR      soft pT in jet  pp lead  emb lead  dataset check";
   printf("\n%s\n", header.Data());
   txt << header << "\n";
   for (const auto &s : summary) {
-    const TString line = Form("%-6lld %-9lld %-12s %-4d %-10.2f %-12.2f %-7.4f %-15.2f %s", s.event, s.accepted,
-                              s.kind.Data(), s.nSoft, s.ppPt, s.embPt, s.dR, s.softPtInJet, s.datasetCheck.Data());
+    const TString line = Form("%-6lld %-9lld %-12s %-4d %-10.2f %-12.2f %-7.4f %-15.2f %-8.2f %-9.2f %s", s.event,
+                              s.accepted, s.kind.Data(), s.nSoft, s.ppPt, s.embPt, s.dR, s.softPtInJet, s.ppLead,
+                              s.embLead, s.datasetCheck.Data());
     printf("%s\n", line.Data());
     txt << line << "\n";
   }
