@@ -86,13 +86,20 @@ python ml/jet_pt_regression.py --input jet_dataset/jet_dataset_N60.root     # ar
 python ml/jet_pt_summary.py                # compares the datasets
 ```
 
-`sim/jet_dataset.cc` keeps every pp jet (anti-kT R = 0.4, charged particles, |eta| < 0.9, pT > 0.15 GeV/c), embeds it into
-N random soft events (disjoint soft pools for train / validation / test), reclusters with active areas, estimates rho and
-stores, per matched jet, reco-level inputs and the true pp jet pT as the target. `ml/jet_pt_regression.py` trains every
-model on the residual pT_true - (pT_raw - rho A) with MSE, Huber, MAE and Gaussian NLL losses and natural or flat pT
-weights, and plots learning curves, bias and resolution vs pT_true and the losses vs dpT = pT_raw - rho A - pT_true.
+`sim/jet_dataset.cc` clusters the hard event alone (pp jets: anti-kT R = 0.4, charged particles, |eta| < 0.9,
+pT > 0.15 GeV/c, jets in |eta| < 0.5), embeds it into N random soft events (disjoint soft pools for train / validation /
+test), reclusters with active areas and estimates rho. It keeps one analysis jet per event: the jet with the highest
+leading-constituent pT among the jets with pT_raw >= 30 GeV/c (the same definition on the pp jets gives the truth
+analysis jet), matched to the closest pp jet within DeltaR < 0.2. `ml/jet_pt_regression.py` trains every model on the
+residual pT_true - (pT_raw - rho A) of the matched analysis jets with MSE, Huber, MAE and Gaussian NLL losses and
+natural or flat pT weights, plots learning curves, bias and resolution vs pT_true and the losses vs
+dpT = pT_raw - rho A - pT_true, and applies the models to the UE-only analysis jets for the selection study.
 It supersedes `bdt_residual.py` and `train_vae.py`, which use the generator-level soft pT in the cone as an input and
 predict the embedded jet pT.
+
+The analysis note (`docs/analysis_note/analysis_note.tex`) describes every step, cut, formula and model with the
+figures: `python docs/analysis_note/make_tables.py` copies the latest figures and numbers from `output/`, then
+`latexmk -pdf analysis_note.tex` in `docs/analysis_note/`.
 
 The datasets currently in `pp_simulations/` (`ml_dataset{20,60,100}.root`) predate the `pt_soft_sum_R06` branch, so `bdt_residual.py` and `train_vae.py` need a regenerated dataset (step 2). `ml/legacy/train_nn.py` runs on the old files.
 
