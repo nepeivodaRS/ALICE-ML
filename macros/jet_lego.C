@@ -89,6 +89,12 @@ const char *kJetHex[kMaxJets] = {"#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E
 const char *kHardHex = "#7A7A7A";
 const char *kSoftHex = "#D4D4D4";
 
+// Analysis view: only jets passing the ml_dataset.cc jet selection are coloured, in every panel.
+const double kAnaPtMin = kLeadPtMin;
+const double kAnaEtaMax = kLeadEtaMax;
+const int kNUEShades = 4;  // jets without a pp-jet match; neighbours get different shades
+const char *kUEJetHex[kNUEShades] = {"#B59B6A", "#8C7445", "#D6C49B", "#A38B5E"};
+
 struct Track {
   double eta, phi, pt;
   bool soft;
@@ -260,6 +266,35 @@ Panel TruthPanel(Long64_t event, const Clustering &c, const std::vector<int> &si
   return p;
 }
 
+// Each truth jet, in pT order, takes the closest unused reco jet within kMatchR (as ml_dataset.cc
+// does for the leading jet). match[r] = reco jet index or -1.
+std::vector<int> MatchJets(const Clustering &truth, const std::vector<int> &sig, const Clustering &reco)
+{
+  std::vector<int> match(sig.size(), -1);
+  std::vector<bool> used(reco.jets.size(), false);
+  for (size_t r = 0; r < sig.size(); ++r) {
+    double best = kMatchR;
+    for (size_t j = 0; j < reco.jets.size(); ++j) {
+      const double dR = truth.jets[sig[r]].delta_R(reco.jets[j]);
+      if (!used[j] && dR < best) {
+        best = dR;
+        match[r] = static_cast<int>(j);
+      }
+    }
+    if (match[r] >= 0) used[match[r]] = true;
+  }
+  return match;
+}
+
+// Legend sub-line: leading particle, with the pp value when a soft-event particle took over.
+TString LeadingText(const fastjet::PseudoJet &reco, const fastjet::PseudoJet &pp)
+{
+  const double lead = LeadingPt(reco), leadPP = LeadingPt(pp);
+  TString text = LeadingLabel(lead);
+  if (std::abs(lead - leadPP) > 1e-9) text += Form(" (pp %.1f)", leadPP);
+  return text;
+}
+
 Panel EmbeddedPanel(Long64_t event, int nSoft, const Clustering &truth, const std::vector<int> &sig,
                     const Clustering &emb, std::vector<int> &match)
 {
@@ -269,20 +304,7 @@ Panel EmbeddedPanel(Long64_t event, int nSoft, const Clustering &truth, const st
   p.info.push_back(Form("Hard-QCD event %lld", event));
   p.info.push_back(Form("+ %d soft-QCD events", nSoft));
 
-  // Each truth jet, in pT order, takes the closest unused embedded jet within kMatchR.
-  match.assign(sig.size(), -1);
-  std::vector<bool> used(emb.jets.size(), false);
-  for (size_t r = 0; r < sig.size(); ++r) {
-    double best = kMatchR;
-    for (size_t j = 0; j < emb.jets.size(); ++j) {
-      const double dR = truth.jets[sig[r]].delta_R(emb.jets[j]);
-      if (!used[j] && dR < best) {
-        best = dR;
-        match[r] = static_cast<int>(j);
-      }
-    }
-    if (match[r] >= 0) used[match[r]] = true;
-  }
+  match = MatchJets(truth, sig, emb);
 
   std::vector<int> owner(emb.tracks.size(), -1);
   for (size_t r = 0; r < sig.size(); ++r)
@@ -306,19 +328,88 @@ Panel EmbeddedPanel(Long64_t event, int nSoft, const Clustering &truth, const st
   p.layers.push_back({other, ""});
   for (size_t r = 0; r < sig.size(); ++r) {
     p.layers.push_back({jetSoft[r], ""});
-    if (match[r] >= 0) {
-      // "(pp ...)" only when a soft-event particle became the leading constituent
-      const double lead = LeadingPt(emb.jets[match[r]]), leadPP = LeadingPt(truth.jets[sig[r]]);
-      TString leadText = LeadingLabel(lead);
-      if (std::abs(lead - leadPP) > 1e-9) leadText += Form(" (pp %.1f)", leadPP);
+    if (match[r] >= 0)
       p.layers.push_back({jetHard[r], Form("Jet %zu: %.1f GeV/#it{c} (pp %.1f)", r + 1, emb.jets[match[r]].pt(),
-                                           truth.jets[sig[r]].pt()), leadText});
-    } else
+                                           truth.jets[sig[r]].pt()),
+                          LeadingText(emb.jets[match[r]], truth.jets[sig[r]])});
+    else
       p.layers.push_back({jetHard[r], Form("Jet %zu: no match (pp %.1f)", r + 1, truth.jets[sig[r]].pt())});
   }
   if (!sig.empty()) p.layers.push_back({jetSoft[0], "Lighter shade: UE in the jet"});
   p.layers.push_back({other, "Other hard-event particles"});
   p.layers.push_back({ue, "Soft-event particles (UE)"});
+  return p;
+}
+
+// Analysis view of one panel: only reco jets with pT >= kAnaPtMin and |eta| < kAnaEtaMax are coloured.
+// Jets matched to a coloured truth jet keep its colour; the others (no pp jet above kJetPtMin within
+// kMatchR) get khaki shades. nSoft = 0: the hard event alone (reco = truth).
+Panel AnalysisPanel(Long64_t event, int nSoft, const Clustering &truth, const std::vector<int> &sig,
+                    const Clustering &reco)
+{
+  Panel p;
+  p.tag = nSoft == 0 ? Form("ev%lld_ana_truth", event) : Form("ev%lld_ana_N%d", event, nSoft);
+  p.info = CommonInfo();
+  p.info.push_back(Form("Hard-QCD event %lld", event));
+  p.info.push_back(nSoft == 0 ? TString("No background") : TString(Form("+ %d soft-QCD events", nSoft)));
+  p.info.push_back(Form("Jets: #it{p}_{T} > %.0f GeV/#it{c}, |#it{#eta}| < %.0f", kAnaPtMin, kAnaEtaMax));
+  p.info.push_back("Jet 1 enters the ML dataset");
+
+  const auto match = MatchJets(truth, sig, reco);
+  std::vector<int> rankOf(reco.jets.size(), -1), shade(reco.jets.size(), -1), ownerJet(reco.tracks.size(), -1);
+  for (size_t r = 0; r < sig.size(); ++r)
+    if (match[r] >= 0) rankOf[match[r]] = static_cast<int>(r);
+
+  std::vector<int> ana;
+  for (size_t j = 0; j < reco.jets.size(); ++j)
+    if (reco.jets[j].pt() >= kAnaPtMin && std::abs(reco.jets[j].eta()) < kAnaEtaMax) ana.push_back(static_cast<int>(j));
+  int nUE = 0;
+  for (int j : ana) {
+    for (const auto &k : reco.jets[j].constituents()) ownerJet[k.user_index()] = j;
+    if (rankOf[j] >= 0) continue;
+    std::vector<bool> taken(kNUEShades, false);
+    for (int i : ana)
+      if (shade[i] >= 0 && reco.jets[i].delta_R(reco.jets[j]) < 2.5 * kR) taken[shade[i]] = true;
+    shade[j] = static_cast<int>(std::find(taken.begin(), taken.end(), false) - taken.begin()) % kNUEShades;
+    ++nUE;
+  }
+
+  auto *ue = NewTowers(p.tag + "_ue", TColor::GetColor(kSoftHex));
+  auto *other = NewTowers(p.tag + "_other", TColor::GetColor(kHardHex));
+  std::vector<TH2D *> ueJet, jetHard, jetSoft;
+  for (int s = 0; s < kNUEShades; ++s) ueJet.push_back(NewTowers(Form("%s_uejet%d", p.tag.Data(), s), TColor::GetColor(kUEJetHex[s])));
+  for (size_t r = 0; r < sig.size(); ++r) {
+    jetHard.push_back(NewTowers(Form("%s_jet%zu_hard", p.tag.Data(), r), TColor::GetColor(kJetHex[r])));
+    jetSoft.push_back(NewTowers(Form("%s_jet%zu_soft", p.tag.Data(), r), Tint(kJetHex[r], 0.55)));
+  }
+  for (size_t k = 0; k < reco.tracks.size(); ++k) {
+    const Track &t = reco.tracks[k];
+    const int j = ownerJet[k];
+    TH2D *h = j < 0 ? (t.soft ? ue : other)
+                    : rankOf[j] >= 0 ? (t.soft ? jetSoft[rankOf[j]] : jetHard[rankOf[j]]) : ueJet[shade[j]];
+    FillTower(h, t);
+  }
+
+  p.layers.push_back({ue});
+  p.layers.push_back({other});
+  for (auto *h : ueJet) p.layers.push_back({h});
+  bool anySoftInJets = false;
+  for (size_t r = 0; r < sig.size(); ++r) {
+    p.layers.push_back({jetSoft[r]});
+    const int j = match[r];
+    if (j < 0 || std::find(ana.begin(), ana.end(), j) == ana.end()) continue;
+    anySoftInJets = anySoftInJets || jetSoft[r]->GetEntries() > 0;
+    const TString label = nSoft == 0 ? TString(Form("Jet %zu: %.1f GeV/#it{c}", r + 1, reco.jets[j].pt()))
+                                     : TString(Form("Jet %zu: %.1f GeV/#it{c} (pp %.1f)", r + 1, reco.jets[j].pt(),
+                                                    truth.jets[sig[r]].pt()));
+    p.layers.push_back({jetHard[r], label, LeadingText(reco.jets[j], truth.jets[sig[r]])});
+  }
+  if (nUE > 0)
+    p.layers.push_back({ueJet[0], Form("UE jets (no pp-jet match): %d", nUE),
+                        Form("no pp jet > %.0f GeV/#it{c} at #DeltaR < %.1f", kJetPtMin, kMatchR)});
+  if (anySoftInJets) p.layers.push_back({jetSoft[0], "Lighter shade: UE in the jet"});
+  p.layers.push_back({other, "Other hard-event particles"});
+  if (nSoft > 0) p.layers.push_back({ue, "Soft-event particles (UE)"});
   return p;
 }
 
@@ -510,8 +601,9 @@ void jet_lego(const char *hardPath, const char *softPath, const char *outDir = "
     auto truth = Cluster(hardTracks);
     const auto sig = SignalJets(truth->jets);
 
-    std::vector<Panel> panels;
+    std::vector<Panel> panels, anaPanels;
     panels.push_back(TruthPanel(pick.event, *truth, sig));
+    anaPanels.push_back(AnalysisPanel(pick.event, 0, *truth, sig, *truth));
     std::vector<std::unique_ptr<Clustering>> keep;  // jets referenced by panels stay valid
     for (int nSoft : kNSoft) {
       std::vector<Track> tracks = hardTracks;
@@ -522,6 +614,7 @@ void jet_lego(const char *hardPath, const char *softPath, const char *outDir = "
       auto emb = Cluster(std::move(tracks));
       std::vector<int> match;
       panels.push_back(EmbeddedPanel(pick.event, nSoft, *truth, sig, *emb, match));
+      anaPanels.push_back(AnalysisPanel(pick.event, nSoft, *truth, sig, *emb));
 
       Summary s{pick.event, pick.accepted, pick.kind, nSoft, truth->jets[0].pt(), -1., -1., 0.,
                 LeadingPt(truth->jets[0]), -1., ""};
@@ -544,15 +637,19 @@ void jet_lego(const char *hardPath, const char *softPath, const char *outDir = "
     for (const auto &p : panels) zMax = std::max(zMax, StackMax(p));
     zMax *= 1.08;
 
-    for (const auto &p : panels) {
-      TCanvas c("c_" + p.tag, "", 1400, 1000);
-      DrawPanel(&c, p, zMax);
-      Save(c, outDir, "jet_lego_" + p.tag);
+    // Same data in both views, so one z range for all eight panels of the event.
+    for (const auto *set : {&panels, &anaPanels}) {
+      for (const auto &p : *set) {
+        TCanvas c("c_" + p.tag, "", 1400, 1000);
+        DrawPanel(&c, p, zMax);
+        Save(c, outDir, "jet_lego_" + p.tag);
+      }
+      const TString name = Form("jet_lego_ev%lld_%soverview", pick.event, set == &panels ? "" : "ana_");
+      TCanvas all("c_" + name, "", 2800, 2000);
+      all.Divide(2, 2, 0.001, 0.001);
+      for (size_t k = 0; k < set->size(); ++k) DrawPanel(static_cast<TPad *>(all.cd(k + 1)), (*set)[k], zMax);
+      Save(all, outDir, name);
     }
-    TCanvas all(Form("c_ev%lld_all", pick.event), "", 2800, 2000);
-    all.Divide(2, 2, 0.001, 0.001);
-    for (size_t k = 0; k < panels.size(); ++k) DrawPanel(static_cast<TPad *>(all.cd(k + 1)), panels[k], zMax);
-    Save(all, outDir, Form("jet_lego_ev%lld_overview", pick.event));
   }
 
   std::ofstream txt(Form("%s/jet_lego_summary.txt", outDir));
