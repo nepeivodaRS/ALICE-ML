@@ -1,1 +1,89 @@
-# ALICE-ML
+# ALICE-ML: ML jet response in a Pb-Pb-like background
+
+Goal: model the jet response, pp jet pT -> pT of the same jet after embedding into a soft background, with ML (and later quantum ML), to build response matrices without embedding and to study unfolding. Method and first results: `Presentations/local-presentation-any.pdf` (ALICE weekly meeting, kept outside git).
+
+Hard Pythia 8 pp events (13.6 TeV, HardQCD) are mixed with N soft-QCD pp events (N = 20, 60, 100). Anti-kT R = 0.4 jets are clustered with FastJet before and after mixing and matched. XGBoost and a VAE + MLP model are compared with a cone estimate.
+
+Toolchain: Pythia 8.317, FastJet 3.5.1, ROOT 6.30 (C++) for generation, jet finding, QA plots and event display; Python (uproot, scikit-learn, XGBoost, PyTorch) for ML.
+
+- [STRUCTURE.md](STRUCTURE.md): every file, inputs and outputs, data files and formats, where hard and soft parts are plotted.
+- [CODE_REVIEW.md](CODE_REVIEW.md): physics and ML issues by severity with file:line references, what was fixed, proposed next steps, references.
+
+## Layout
+
+```
+ml/          Python: config, models, XGBoost, VAE + MLP
+ml/legacy/   earlier MLP / VAE / CNN pipeline (pre 2026-12-02) and its plotting script
+sim/         C++: Pythia generators, ROOT event classes, dataset builders, Makefile
+macros/      ROOT macros: hard vs soft QA plots, 3D event display
+slurm/       COSMOS (LUNARC) job scripts
+config/      env.sh.example -> copy to env.sh (git-ignored)
+pp_simulations/, Presentations/   local data and slides (git-ignored)
+```
+
+## Setup
+
+```bash
+cp config/env.sh.example config/env.sh     # edit paths for your machine
+source config/env.sh
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+Paths resolve in this order: command-line flag, environment variable, repository default.
+
+| Variable | Used by | Default |
+|---|---|---|
+| `ALICE_ML_DATA` | Python `--input` lookup, SLURM | `<repo>/pp_simulations` |
+| `ALICE_ML_OUTPUT` | Python `--outdir`, SLURM | `<repo>/output` |
+| `PP_HARD_FILE`, `PP_SOFT_FILE` | dataset builders, QA macro | set in `config/env.sh` |
+| `N_SOFT` | soft events per hard event | 20 |
+| `PYTHIA_PREFIX`, `FASTJET_PREFIX` | build, `LD_LIBRARY_PATH` | set in `config/env.sh` |
+
+## Build (C++)
+
+```bash
+source config/env.sh
+make -C sim                     # libRootEvent.so, ml_dataset, cosmos_dataset, randomcone_dataset
+make -C sim pp_hard pp_soft     # Pythia generators
+```
+
+`sim/Makefile` uses `root-config` and `fastjet-config`. The C++ changes were syntax-checked against stub headers, not compiled against ROOT and FastJet; build once before production.
+
+## Run
+
+```bash
+# 1. Events: nEvents, output prefix, seed
+sim/pp_hard 1000000 pp_hard 12345
+sim/pp_soft 1000000 pp_soft 67890
+
+# 2. ML dataset: hard file, soft file, output, N_soft
+sim/ml_dataset $PP_HARD_FILE $PP_SOFT_FILE $ALICE_ML_DATA/ml_dataset20.root 20
+
+# 3. Hard vs soft particle QA (ROOT)
+root -l -b -q -e 'gSystem->Load("sim/libRootEvent.so");' -e '.L macros/data_quality.cc' \
+     -e 'data_quality("'$PP_HARD_FILE'", "'$PP_SOFT_FILE'", "output")'
+
+# 4. ML
+python ml/bdt_residual.py --input ml_dataset20.root
+python ml/train_vae.py    --input ml_dataset20.root
+
+# Quick test on a subsample
+python ml/train_vae.py --input ml_dataset20.root --max-entries 50000 --epochs 200 --stage2-epochs 200
+```
+
+The datasets currently in `pp_simulations/` (`ml_dataset{20,60,100}.root`) predate the `pt_soft_sum_R06` branch, so `bdt_residual.py` and `train_vae.py` need a regenerated dataset (step 2). `ml/legacy/train_nn.py` runs on the old files.
+
+Every Python script accepts `--input`, `--tree`, `--outdir`, `--max-entries`, `--seed`, `--show` (`-h` for help). Plots go to `--outdir` as PNG; `--show` opens windows.
+
+On COSMOS, submit from the repository root: `sbatch slurm/pp_hard.sh`, `sbatch slurm/ml_dataset.sh`, `sbatch slurm/BDT_job.sh`, `sbatch slurm/nn_job.sh`.
+
+## History
+
+Branch `restructure` starts from upstream `main` (d97fa9f, github.com/aniani123ani/ALICE-ML):
+
+1. reorganisation: moves and verbatim copies of the COSMOS-only sources, no content edits
+2. configurable paths and bug fixes (listed in CODE_REVIEW.md)
+3. documentation
+
+`git diff HEAD~2 HEAD~1` shows every code change.
