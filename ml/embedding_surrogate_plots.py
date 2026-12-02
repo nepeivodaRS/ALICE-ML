@@ -96,7 +96,7 @@ def make_all(outdir, show=False):
     for ax in axs.flat[4:]:
         ax.set_yscale("log")
     for ax in axs.flat:
-        ax.set_xscale("log")
+        ps.pt_log_axis(ax)
     for ax in axs[1]:
         ax.set_xlabel(PTLAB)
     h, l = axs.flat[0].get_legend_handles_labels()
@@ -112,8 +112,8 @@ def make_all(outdir, show=False):
         M = R[m][1:]
         im = ax.pcolormesh(PT_BINS, MEAS, np.where(M > 0, M, np.nan), norm=LogNorm(1e-4, 1), cmap="viridis",
                            shading="flat", rasterized=True)
-        ax.plot([5, 200], [5, 200], "w-", lw=0.6)
-        ax.set_xscale("log")
+        ax.plot(PT_BINS[[0, -1]], PT_BINS[[0, -1]], "w-", lw=0.6)
+        ps.pt_log_axis(ax)
         ax.grid(False)
         ax.set_title(NAME[m], fontsize=8.5)
         if i % ncol == 0:
@@ -128,7 +128,12 @@ def make_all(outdir, show=False):
 
     # 4. response-matrix columns
     mc = 0.5 * (MEAS[1:] + MEAS[:-1])
-    cols = [1, 2, 4, 6] if nb > 6 else list(range(min(4, nb)))
+    if PT_BINS[0] >= 30 and nb >= 6:
+        cols = [0, 2, 4, 5]
+    elif nb > 6:
+        cols = [1, 2, 4, 6]
+    else:
+        cols = list(range(min(4, nb)))
     fig, axs = ps.figure(2, 2, 4.2)
     for ax, i in zip(axs.flat, cols):
         ax.step(mc, R["embedding"][1:, i], where="mid", color="k", lw=1.6, label=NAME["embedding"])
@@ -136,7 +141,7 @@ def make_all(outdir, show=False):
             ax.step(mc, R[m][1:, i], where="mid", color=COLOR[m], lw=0.9, label=NAME[m])
         ax.set_yscale("log")
         ax.set_ylim(1e-4, 1)
-        ax.set_xlim(max(-20, PT_BINS[i] - 50), min(200, PT_BINS[i + 1] + 60))
+        ax.set_xlim(max(MEAS[0], PT_BINS[i] - 50), min(MEAS[-1], PT_BINS[i + 1] + 60))
         ps.corner_text(ax, bin_label(i) + f"\nnot found: {R['embedding'][0, i]:.3f}", "upper right")
         ax.set_xlabel(PTAALAB)
         ax.set_ylabel(r"fraction per 5 GeV/$c$")
@@ -165,8 +170,8 @@ def make_all(outdir, show=False):
             ax.xaxis.set_tick_params(labelbottom=True)
     save(fig, "pit")
 
-    # 6. dependence on jet and event features, 20 <= pT_pp < 60 GeV/c
-    window = (pt_te >= 20) & (pt_te < 60)
+    # 6. dependence on jet and event features, 20 (or the lowest pT_pp) <= pT_pp < 60 GeV/c
+    window = (pt_te >= max(20, PT_BINS[0])) & (pt_te < 60)
     fig, axs = ps.figure(2, 4, 3.9, sharey="row")
     for j, (feat, lab) in enumerate(FEAT_PLOTS):
         v = S[f"feat_{feat}"]
@@ -197,7 +202,7 @@ def make_all(outdir, show=False):
         for c, (col, lab) in CC.items():
             axs[k].plot(ptc, [v[key] for v in met["decomposition"][c]], "-o", color=col, label=lab)
         axs[k].axhline(met["dpt_rc"][key], color="0.5", ls=":", lw=1.4, label=r"random cone $\delta p_\mathrm{T}$")
-        axs[k].set_xscale("log")
+        ps.pt_log_axis(axs[k])
         axs[k].set_xlabel(PTLAB)
         axs[k].set_ylabel((r"median " if key == "median" else r"$(q_{84}-q_{16})/2$ ") + ps.GEV)
     ps.legend_below(fig, ncol=3)
@@ -213,7 +218,7 @@ def make_all(outdir, show=False):
     ax.plot(ptc, met["embedding"]["eff_vs_pt"], "k-o", lw=1.6)
     for lab, key, col in [("binned (train)", "eff_binned", COLOR["binned"]), ("MLP classifier", "eff_mlp", COLOR["flow"])]:
         ax.plot(ptc, [S[key][tbin_all == i].mean() for i in range(nb)], "--o", ms=2.5, color=col, label=lab)
-    ax.set_xscale("log")
+    ps.pt_log_axis(ax)
     ax.set_xlabel(PTLAB)
     ax.set_ylabel("matching efficiency")
     ax.legend(loc="lower right")

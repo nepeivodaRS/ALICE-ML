@@ -115,7 +115,7 @@ if fixed:
                     axs[k].plot(c, [v[key] for v in r["metrics"][m]["vs_pt"]], ls=ls, marker=mk, ms=2.5, lw=lw,
                                 color=NCOL[t])
     for ax, lab in zip(axs, (MEDLAB, WIDTHLAB)):
-        ax.set_xscale("log")
+        ps.pt_log_axis(ax)
         ax.set_xlabel(PTLAB)
         ax.set_ylabel(lab)
     handles = [ps.line(NCOL[t], "-", None, 2.0, f"$N = {TAGS[t]}$") for t in fixed]
@@ -127,7 +127,7 @@ if fixed:
 # how much embedding the surrogate needs: N = 100 trained on a fraction of the embedded events, several seeds (the
 # seed changes the subsample and the initialisation); points: mean over seeds, bars: standard deviation
 fr = {}
-for p in sorted(base.glob("response_dataset_N100_frac*/results.json")) + sorted(base.glob("response_dataset_N100_s*/results.json")):
+for p in sorted(base.glob("response_dataset_N100_frac*/results.json")) + sorted(base.glob("response_dataset_N100_s[0-9]*/results.json")):
     with open(p) as f:
         r = json.load(f)
     fr.setdefault(r["info"]["train_frac"], []).append(r)
@@ -157,16 +157,15 @@ if len(fr) > 1:
                 ax.errorbar(x * (1 + 0.05 * (j - (len(TR_M) - 1) / 2)), y, yerr=e, fmt="-o", ms=2.5, lw=0.9,
                             capsize=1.5, elinewidth=0.7, color=COLOR[m], label=NAME[m])
         floor = {"w1": full.get("w1_floor"), "ks": full.get("ks_floor"),
-                 "tv": float(np.mean(full["tv_floor_vs_pt"][1:]))}.get(key)
+                 "tv": full.get("tv_floor")}.get(key)
         if floor:
             ax.axhline(floor, color="k", ls=":", lw=1.2, label="statistical floor")
         ax.set_xscale("log")
         ax.set_xlim(min(ntr) / 1.6, max(ntr) * 1.6)
-        if key != "tv":  # the TV spans less than a factor of two: linear
-            ax.set_yscale("log")
-            ax.yaxis.set_major_locator(LogLocator(subs=(1, 2, 5)))
-            ax.yaxis.set_major_formatter(FormatStrFormatter("%g"))
-            ax.yaxis.set_minor_formatter(NullFormatter())
+        ax.set_yscale("log")
+        ax.yaxis.set_major_locator(LogLocator(subs=(1, 2, 5)))
+        ax.yaxis.set_major_formatter(FormatStrFormatter("%g"))
+        ax.yaxis.set_minor_formatter(NullFormatter())
         ax.set_ylabel(lab)
     for ax in axs[1]:
         ax.set_xlabel("matched embedded jets used for training")

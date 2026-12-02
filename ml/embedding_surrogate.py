@@ -1,8 +1,10 @@
-"""Embedding surrogate: learn P(pT_PbPb | pT_pp, pp-jet features, background-event features) and build response
-matrices without embedding.
+"""ML embedding: learn P(pT_PbPb | pT_pp, pp-jet features, background-event features) from embedded jets and generate
+the response of new pp jets (and response matrices) without embedding.
 
 Reads one response_dataset file (sim/response_dataset.cc: one row per pp jet, anti-kT R = 0.4, pT_pp > 5 GeV/c,
-|eta| < 0.5, matched to the closest jet of the embedded event within DeltaR < 0.2). The target of the generative
+|eta| < 0.5, matched to the closest jet of the embedded event within DeltaR < 0.2). By default only the analysis jet
+of every pp event is used (--jets analysis): among the pp jets with pT_pp >= 30 GeV/c, the one with the highest
+leading-particle pT (is_truth_ana); --jets all keeps every pp jet above 5 GeV/c. The target of the generative
 models is the response
     y = pT_sub - pT_pp,   pT_sub = pT_raw - rho * A of the matched embedded jet,
 so that a generated Pb-Pb jet is pT_PbPb = pT_pp + y. A classifier gives the probability that the pp jet is found
@@ -36,7 +38,13 @@ import numpy as np
 parser = config.make_parser(__doc__.splitlines()[0], default_input="response_dataset/response_dataset_N100.root",
                             default_tree="jets")
 parser.add_argument("--models", default="rc,binned,gauss,mdn,flow,flow_pt,diffusion")
-parser.add_argument("--pt-min", type=float, default=5.0)
+parser.add_argument("--jets", choices=["analysis", "all"], default="analysis",
+                    help="analysis: one pp jet per event, pT_pp >= 30 GeV/c with the highest leading-particle pT; "
+                         "all: every pp jet above 5 GeV/c")
+parser.add_argument("--target", choices=["diff", "scaled"], default="diff",
+                    help="what the networks learn: diff = y = pT_PbPb - pT_pp; scaled = y / sqrt(sigma_bkg^2 pi R^2 + 1), y in "
+                         "units of the expected background fluctuation of the host event")
+parser.add_argument("--pt-min", type=float, default=None, help="default 30 GeV/c (analysis jets) or 5 GeV/c (all)")
 parser.add_argument("--pt-max", type=float, default=200.0)
 parser.add_argument("--epochs", type=int, default=40)
 parser.add_argument("--diff-epochs", type=int, default=80)
@@ -53,6 +61,9 @@ parser.add_argument("--train-frac", type=float, default=1.0,
                     help="use this fraction of the embedded training and validation events (whole events), to study how "
                          "much embedding the surrogate needs; the random cones and the test set always use all events")
 args = parser.parse_args()
+ANA = args.jets == "analysis"
+if args.pt_min is None:
+    args.pt_min = 30.0 if ANA else 5.0
 np.random.seed(args.seed)
 
 import torch  # noqa: E402
@@ -63,7 +74,7 @@ torch.manual_seed(args.seed)
 dev = torch.device("mps" if args.device == "auto" and torch.backends.mps.is_available()
                    else ("cpu" if args.device == "auto" else args.device))
 infile = config.resolve_input(args.input)
-tag = args.tag or (infile.stem + (f"_frac{args.train_frac:g}" if args.train_frac < 1 else "")
+tag = args.tag or (infile.stem + ("" if ANA else "_alljets") + ("_scaled" if args.target == "scaled" else "") + (f"_frac{args.train_frac:g}" if args.train_frac < 1 else "")
                    + (f"_s{args.seed}" if args.seed != 42 else ""))
 args.outdir = str(config.prepare_outdir(args) / "embedding_surrogate" / tag)
 outdir = config.prepare_outdir(args)
@@ -82,6 +93,8 @@ import uproot  # noqa: E402
 with uproot.open(infile) as f:
     raw = f[args.tree].arrays(BRANCHES, library="np", entry_stop=args.max_entries)
 sel = (raw["pt_pp"] >= args.pt_min) & (raw["pt_pp"] < args.pt_max)
+if ANA:
+    sel &= raw["is_truth_ana"] == 1
 d = {k: v[sel] for k, v in raw.items()}
 d["log_pt_pp"] = np.log(d["pt_pp"])
 d["abs_eta_pp"] = np.abs(d["eta_pp"])
@@ -98,8 +111,14 @@ if args.train_frac < 1:
 matched = d["matched"] == 1
 y_gev = (d["pt_sub"] - d["pt_pp"]).astype(np.float64)
 tr_m = IDX["train"][matched[IDX["train"]]]
-Y_MU, Y_SD = float(y_gev[tr_m].mean()), float(y_gev[tr_m].std())
-y_std = ((y_gev - Y_MU) / Y_SD).astype(np.float32)
+# the networks learn y / SCALE: SCALE = 1 (y in GeV/c) or the expected random-cone fluctuation of the host event,
+# sqrt(sigma_bkg^2 pi R^2 + (1 GeV/c)^2); the 1 GeV/c keeps the scale finite in sparse events (N below about 16), where
+# the median-based sigma_bkg is zero
+SCALE = (np.sqrt(d["sigma_bkg"].astype(np.float64) ** 2 * np.pi * 0.4 ** 2 + 1.0) if args.target == "scaled"
+         else np.ones(len(y_gev)))
+y_fit = y_gev / SCALE
+Y_MU, Y_SD = float(y_fit[tr_m].mean()), float(y_fit[tr_m].std())
+y_std = ((y_fit - Y_MU) / Y_SD).astype(np.float32)
 X = {}
 for fs, cols in FEATS.items():
     A = np.column_stack([d[c] for c in cols]).astype(np.float64)
@@ -108,11 +127,11 @@ for fs, cols in FEATS.items():
 n_soft = np.unique(d["n_soft"])
 info = {"input": str(infile), "tag": tag, "train_frac": args.train_frac, "seed": args.seed, "n_soft": n_soft.tolist() if len(n_soft) < 5 else [int(n_soft.min()),
         int(n_soft.max())], "rho_mean": float(d["rho"].mean()), "rho_bkg_mean": float(d["rho_bkg"].mean()),
-        "y_mean": Y_MU, "y_std": Y_SD, "features": FEATS, "pt_range": [args.pt_min, args.pt_max],
+        "y_mean": float(y_gev[tr_m].mean()), "y_std": float(y_gev[tr_m].std()), "target": args.target, "features": FEATS, "pt_range": [args.pt_min, args.pt_max], "jets": args.jets,
         "n_jets": {k: int(len(v)) for k, v in IDX.items()},
         "n_matched": {k: int(matched[v].sum()) for k, v in IDX.items()}}
 print(f"{infile.name}: {len(y_gev)} pp jets ({info['n_jets']}), matched {info['n_matched']}, "
-      f"y = {Y_MU:.2f} +- {Y_SD:.2f} GeV, <rho> = {info['rho_mean']:.1f}, {time.time() - t0:.0f} s", flush=True)
+      f"y = {info['y_mean']:.2f} +- {info['y_std']:.2f} GeV, <rho> = {info['rho_mean']:.1f}, {time.time() - t0:.0f} s", flush=True)
 
 # rho deciles of the training background events, for the non-parametric baselines
 RHO_EDGES = np.quantile(d["rho_bkg"][IDX["train"]], np.linspace(0, 1, 11))
@@ -120,7 +139,16 @@ RHO_EDGES[0], RHO_EDGES[-1] = -np.inf, np.inf
 rho_bin = np.clip(np.digitize(d["rho_bkg"], RHO_EDGES) - 1, 0, 9)
 if len(n_soft) == 1:
     rho_bin[:] = 0  # fixed N: one background class, as one centrality class in data
-PT_FINE = np.array([5, 7.5, 10, 12.5, 15, 17.5, 20, 25, 30, 35, 40, 50, 60, 70, 80, 100, 120, 150, 200], float)
+# fine pT_pp bins of the binned embedding, the binned efficiency and the statistical floor; coarse bins for the figures
+# and the response matrix
+if ANA:
+    PT_FINE = np.array([30, 32.5, 35, 37.5, 40, 45, 50, 55, 60, 70, 80, 100, 120, 150, 200], float)
+    PT_BINS = np.array([30, 40, 50, 60, 80, 100, 140, 200], float)
+else:
+    PT_FINE = np.array([5, 7.5, 10, 12.5, 15, 17.5, 20, 25, 30, 35, 40, 50, 60, 70, 80, 100, 120, 150, 200], float)
+    PT_BINS = np.array([5, 10, 20, 30, 40, 60, 80, 120, 200], float)
+PT_BINS = PT_BINS[(PT_BINS >= args.pt_min - 1e-6) & (PT_BINS <= args.pt_max + 1e-6)]
+TV_FIRST = 0 if ANA else 1  # columns entering the mean TV (all jets: pT_pp >= 10 GeV/c)
 pt_fine_bin = np.clip(np.digitize(d["pt_pp"], PT_FINE) - 1, 0, len(PT_FINE) - 2)
 
 
@@ -454,7 +482,7 @@ for name in MODELS:
         if dev.type == "mps":
             torch.mps.synchronize()
         t2 = time.time()
-        gen_all[name] = Y_MU + Y_SD * batched(model.sample, X[fs][te])
+        gen_all[name] = (Y_MU + Y_SD * batched(model.sample, X[fs][te])) * SCALE[te]
         if dev.type == "mps":
             torch.mps.synchronize()
         timing[name + "_generate"] = time.time() - t2
@@ -466,7 +494,8 @@ for name in MODELS:
             pit[name] = ((smp < yt_sub).sum(1) + rng.uniform(0, 1, len(sub))) / (args.pit_samples + 1)
         else:
             pit[name] = batched(model.cdf, X[fs][te_m], y_std[te_m])
-            nll[name] = float(-batched(model.log_prob, X[fs][te_m], y_std[te_m]).mean() + np.log(Y_SD))
+            nll[name] = float(-batched(model.log_prob, X[fs][te_m], y_std[te_m]).mean() + np.log(Y_SD)
+                              + np.log(SCALE[te_m]).mean())
     timing.setdefault(name + "_generate", time.time() - t1)
     gen[name] = gen_all[name][pos_te_m]
     print(f"{name}: done in {time.time() - t1:.0f} s" + (f", {len(histories[name]['val'])} epochs, "
@@ -475,8 +504,6 @@ for name in MODELS:
 # ============================================================================= metrics
 from scipy.stats import ks_2samp, wasserstein_distance  # noqa: E402
 
-PT_BINS = np.array([5, 10, 20, 30, 40, 60, 80, 120, 200], float)
-PT_BINS = PT_BINS[(PT_BINS >= args.pt_min - 1e-6) & (PT_BINS <= args.pt_max + 1e-6)]
 pt_te = d["pt_pp"][te_m]
 y_te = y_gev[te_m]
 
@@ -499,27 +526,34 @@ metrics = {"embedding": {"vs_pt": [summary(y_te[(pt_te >= a) & (pt_te < b)]) for
 # statistical floor: the distance between two independent samples of an ideal model, evaluated like the models.
 # Every test jet gets a found flag and a y resampled from the test jets in its own fine pT_pp bin (2.5 to 50 GeV/c
 # wide) and, for a mixed background level, its own rho_bkg decile, twice; the two samples have the same jets and the
-# same one-draw-per-jet noise as a model compared with the embedding, also in sparsely populated bins
+# same one-draw-per-jet noise as a model compared with the embedding, also in sparsely populated bins. One such pair
+# scatters by about a quarter of its value, so the floor is the mean over N_FLOOR pairs.
+N_FLOOR = 20
 rs_floor = np.random.default_rng(args.seed + 1234)
 fb_te = pt_fine_bin[te] * 10 + rho_bin[te]
 found_te = matched[te]
-y_floor = np.zeros((2, len(te)))
-f_floor = np.zeros((2, len(te)), bool)
+y_floor = np.zeros((N_FLOOR, 2, len(te)))
+f_floor = np.zeros((N_FLOOR, 2, len(te)), bool)
 for i in np.unique(fb_te):
     s = fb_te == i
     pool = y_gev[te][s & found_te]
-    for k in range(2):
-        f_floor[k, s] = rs_floor.uniform(size=s.sum()) < found_te[s].mean()
-        if len(pool):
-            y_floor[k, s] = rs_floor.choice(pool, s.sum())
-ya, yb = y_floor[0][found_te], y_floor[1][found_te]
-metrics["embedding"]["w1_floor"] = float(wasserstein_distance(ya, yb))
-metrics["embedding"]["ks_floor"] = float(ks_2samp(ya, yb).statistic)
-metrics["embedding"]["w1_floor_vs_pt"] = []
-for a, b in zip(PT_BINS[:-1], PT_BINS[1:]):
-    s = (pt_te >= a) & (pt_te < b)
-    metrics["embedding"]["w1_floor_vs_pt"].append(
-        float(wasserstein_distance(ya[s], yb[s])) if s.sum() >= 2 else float("nan"))
+    for p in range(N_FLOOR):
+        for k in range(2):
+            f_floor[p, k, s] = rs_floor.uniform(size=s.sum()) < found_te[s].mean()
+            if len(pool):
+                y_floor[p, k, s] = rs_floor.choice(pool, s.sum())
+fl = {"w1": [], "ks": [], "w1_vs_pt": []}
+for p in range(N_FLOOR):
+    ya, yb = y_floor[p, 0][found_te], y_floor[p, 1][found_te]
+    fl["w1"].append(wasserstein_distance(ya, yb))
+    fl["ks"].append(ks_2samp(ya, yb).statistic)
+    fl["w1_vs_pt"].append([float(wasserstein_distance(ya[s], yb[s])) if s.sum() >= 2 else float("nan")
+                           for s in ((pt_te >= a) & (pt_te < b) for a, b in zip(PT_BINS[:-1], PT_BINS[1:]))])
+metrics["embedding"]["w1_floor"] = float(np.mean(fl["w1"]))
+metrics["embedding"]["ks_floor"] = float(np.mean(fl["ks"]))
+metrics["embedding"]["w1_floor_sd"] = float(np.std(fl["w1"]))
+metrics["embedding"]["ks_floor_sd"] = float(np.std(fl["ks"]))
+metrics["embedding"]["w1_floor_vs_pt"] = np.mean(fl["w1_vs_pt"], axis=0).tolist()
 for name in MODELS:
     g = gen[name]
     m = {"all": summary(g), "w1": float(wasserstein_distance(y_te, g)), "ks": float(ks_2samp(y_te, g).statistic),
@@ -566,7 +600,8 @@ if len(n_soft) > 1:
     info["nsoft_slices"] = NS_SLICES
 
 # response matrix P(pT_PbPb bin | pT_pp bin), the miss probability as the first row
-MEAS = np.arange(-20, 205, 5.0)  # pT_PbPb bins; under- and overflow are folded into the first and last bin
+MEAS = np.arange(0, 245, 5.0) if ANA else np.arange(-20, 205, 5.0)  # pT_PbPb bins; under- and overflow go
+# into the first and last bin
 pt_all_te = d["pt_pp"][te]
 tbin_all = np.clip(np.digitize(pt_all_te, PT_BINS) - 1, 0, len(PT_BINS) - 2)
 
@@ -583,6 +618,15 @@ def tv_columns(A, B):
     return 0.5 * np.abs(A - B).sum(0)
 
 
+# the mean TV weights every column by its number of test jets: the fraction of all jets that a model puts into a
+# different pT_PbPb bin than the embedding (an unweighted mean would be dominated by the sparse high-pT columns)
+N_COL = np.bincount(tbin_all, minlength=len(PT_BINS) - 1)[TV_FIRST:]
+
+
+def tv_mean(tv):
+    return float(np.average(np.asarray(tv)[TV_FIRST:], weights=N_COL))
+
+
 found_te = matched[te]
 meas_te = d["pt_sub"][te]
 R = {"embedding": response(meas_te, found_te)}
@@ -591,24 +635,29 @@ for name in MODELS:
     f = rng.uniform(size=len(te)) < eff
     R[name] = response(pt_all_te + gen_all[name], f)
     metrics[name]["tv_vs_pt"] = tv_columns(R[name], R["embedding"]).tolist()
-    metrics[name]["tv"] = float(np.mean(metrics[name]["tv_vs_pt"][1:]))  # pT_pp >= 10 GeV/c
+    metrics[name]["tv"] = tv_mean(metrics[name]["tv_vs_pt"])
     metrics[name]["eff_vs_pt"] = [float(f[tbin_all == i].mean()) for i in range(len(PT_BINS) - 1)]
 metrics["embedding"]["eff_vs_pt"] = [float(found_te[tbin_all == i].mean()) for i in range(len(PT_BINS) - 1)]
-# statistical floor of the response-matrix comparison, with the resampled ideal model above
-tv_floor = tv_columns(response(d["pt_pp"][te] + y_floor[0], f_floor[0]),
-                      response(d["pt_pp"][te] + y_floor[1], f_floor[1])).tolist()
+# statistical floor of the response-matrix comparison, with the resampled ideal models above
+tv_floor = np.mean([tv_columns(response(d["pt_pp"][te] + y_floor[p, 0], f_floor[p, 0]),
+                               response(d["pt_pp"][te] + y_floor[p, 1], f_floor[p, 1])) for p in range(N_FLOOR)],
+                   axis=0).tolist()
 metrics["embedding"]["tv_floor_vs_pt"] = tv_floor
+metrics["embedding"]["tv_floor"] = tv_mean(tv_floor)
+metrics["embedding"]["n_col"] = np.bincount(tbin_all, minlength=len(PT_BINS) - 1).tolist()
 
 # folded spectrum: the test pp jets folded with each model against the embedded spectrum; summary = generated over
-# embedded number of found jets with 20 <= pT_PbPb < 40 and 40 <= pT_PbPb < 80 GeV/c
-spec_edges = np.arange(-20, 155, 5.0)
+# embedded number of found jets in two pT_PbPb ranges
+spec_edges = np.arange(0, 205, 5.0) if ANA else np.arange(-20, 155, 5.0)
+FOLD_RANGES = ((40, 60), (60, 100)) if ANA else ((20, 40), (40, 80))
+info["fold_ranges"] = FOLD_RANGES
 h_emb = np.histogram(meas_te[found_te], spec_edges)[0]
 fold = {"edges": spec_edges.tolist(), "embedding": h_emb.tolist()}
 for name in MODELS:
     eff = eff_pred["binned" if name in ("rc", "binned") else "mlp"]
     f = np.random.default_rng(args.seed + 7).uniform(size=len(te)) < eff
     fold[name] = np.histogram((pt_all_te + gen_all[name])[f], spec_edges)[0].tolist()
-    for a, b in ((20, 40), (40, 80)):
+    for a, b in FOLD_RANGES:
         w = (spec_edges[:-1] >= a) & (spec_edges[1:] <= b)
         metrics[name][f"fold_{a}_{b}"] = float(np.sum(np.array(fold[name])[w]) / max(np.sum(h_emb[w]), 1))
 metrics["fold"] = fold
@@ -628,7 +677,7 @@ lines = [f"{tag}: N_soft = {info['n_soft']}, <rho> = {info['rho_mean']:.1f} GeV/
          f"{len(te)}, matched {len(te_m)}; y = pT_sub - pT_pp",
          f"{'model':12s} {'W1':>6s} {'KS':>6s} {'NLL':>6s} {'TV':>6s} {'PITks':>6s} {'cov68':>6s} {'cov95':>6s} "
          f"{'width':>6s} {'median':>7s} {'us/jet':>7s}",
-         f"{'embedding':12s} {metrics['embedding']['w1_floor']:6.3f} {metrics['embedding']['ks_floor']:6.3f} {'':>6s} {np.mean(tv_floor[1:]):6.3f} {'':>6s} {'':>6s} {'':>6s} "
+         f"{'embedding':12s} {metrics['embedding']['w1_floor']:6.3f} {metrics['embedding']['ks_floor']:6.3f} {'':>6s} {metrics['embedding']['tv_floor']:6.3f} {'':>6s} {'':>6s} {'':>6s} "
          f"{metrics['embedding']['all']['width']:6.2f} {metrics['embedding']['all']['median']:+7.2f}"]
 for name in MODELS:
     m = metrics[name]
@@ -637,7 +686,7 @@ for name in MODELS:
                  f"{m['all']['median']:+7.2f} {m['us_per_jet']:7.2f}")
 lines += ["W1 / KS: Wasserstein-1 (GeV/c) and KS distance between generated and embedded y on the test jets; NLL: test "
           "negative log-likelihood per jet in log(GeV/c); TV: total-variation distance between response-matrix columns "
-          "(with efficiency), mean over pT_pp >= 10 GeV/c, embedding row = statistical floor (two samples of an ideal model resampled from the test set in "
+          "(with efficiency), mean over the pT_pp bins (all jets: pT_pp >= 10 GeV/c), embedding row = statistical floor (two samples of an ideal model resampled from the test set in "
           "fine pT_pp bins; also for W1 and KS); PITks: max deviation of the PIT distribution from uniform; cov68/cov95: fraction of jets inside the central "
           "68 / 95% interval"]
 (outdir / "summary.txt").write_text("\n".join(lines) + "\n")

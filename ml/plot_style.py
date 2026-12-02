@@ -73,3 +73,12 @@ def corner_text(ax, text, loc="upper left", **kw):
     y, va = (0.95, "top") if "upper" in loc else (0.05, "bottom")
     ax.text(x, y, text, transform=ax.transAxes, ha=ha, va=va, fontsize=8,
             bbox=dict(facecolor="white", edgecolor="none", alpha=0.8, pad=1.0), **kw)
+
+
+def pt_log_axis(ax, ticks=(5, 10, 20, 30, 50, 100, 200)):
+    """Logarithmic jet-pT x axis labelled with plain numbers (30, 50, 100, ...) instead of 3x10^1 etc."""
+    from matplotlib.ticker import FixedLocator, FormatStrFormatter, NullFormatter
+    ax.set_xscale("log")
+    ax.xaxis.set_major_locator(FixedLocator(ticks))
+    ax.xaxis.set_major_formatter(FormatStrFormatter("%g"))
+    ax.xaxis.set_minor_formatter(NullFormatter())
