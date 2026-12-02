@@ -8,6 +8,8 @@
 // the ML datasets). An embedded jet takes the colour of the truth jet it matches (closest jet,
 // DeltaR < 0.2, as in ml_dataset.cc); its soft-event constituents are drawn in a lighter shade.
 // Grey: hard-event particles outside the coloured jets. Light grey: soft-event particles outside them.
+// Analysis view (*_ana_*): only the analysis jet, i.e. among jets with total pT >= 30 GeV/c and |eta| < 2 the one
+// with the highest leading-particle pT (as in sim/jet_dataset.cc); khaki when it has no pp jet within DeltaR < 0.2.
 //
 // Run from the repository root with macros/run_jet_lego.sh, which sets include paths and loads
 // FastJet and sim/libRootEvent.so.
@@ -341,9 +343,29 @@ Panel EmbeddedPanel(Long64_t event, int nSoft, const Clustering &truth, const st
   return p;
 }
 
-// Analysis view of one panel: only reco jets with pT >= kAnaPtMin and |eta| < kAnaEtaMax are coloured.
-// Jets matched to a coloured truth jet keep its colour; the others (no pp jet above kJetPtMin within
-// kMatchR) get khaki shades. nSoft = 0: the hard event alone (reco = truth).
+// Analysis jet: among jets with total pT >= kAnaPtMin and |eta| < kAnaEtaMax, the one with the highest
+// leading-particle pT; -1 if none. nCand = number of jets passing the pT and eta cuts. Same definition as
+// sim/jet_dataset.cc (which uses charged particles in |eta| < 0.9).
+int AnalysisJet(const std::vector<fastjet::PseudoJet> &jets, int &nCand)
+{
+  int best = -1;
+  double bestLead = -1.;
+  nCand = 0;
+  for (size_t j = 0; j < jets.size(); ++j) {
+    if (jets[j].pt() < kAnaPtMin || std::abs(jets[j].eta()) >= kAnaEtaMax) continue;
+    ++nCand;
+    const double l = LeadingPt(jets[j]);
+    if (l > bestLead) {
+      bestLead = l;
+      best = static_cast<int>(j);
+    }
+  }
+  return best;
+}
+
+// Analysis view of one panel: only the analysis jet is coloured. It takes the colour of the pp jet it
+// matches (closest coloured pp jet within kMatchR), or khaki when no pp jet above kJetPtMin is that close
+// (a jet made of UE). nSoft = 0: the hard event alone (reco = truth).
 Panel AnalysisPanel(Long64_t event, int nSoft, const Clustering &truth, const std::vector<int> &sig,
                     const Clustering &reco)
 {
@@ -352,62 +374,51 @@ Panel AnalysisPanel(Long64_t event, int nSoft, const Clustering &truth, const st
   p.info = CommonInfo();
   p.info.push_back(Form("Hard-QCD event %lld", event));
   p.info.push_back(nSoft == 0 ? TString("No background") : TString(Form("+ %d soft-QCD events", nSoft)));
-  p.info.push_back(Form("Jets: #it{p}_{T} > %.0f GeV/#it{c}, |#it{#eta}| < %.0f", kAnaPtMin, kAnaEtaMax));
-  p.info.push_back("Jet 1 enters the ML dataset");
+  int nCand = 0;
+  const int a = AnalysisJet(reco.jets, nCand);
+  p.info.push_back(Form("Jets with #it{p}_{T} > %.0f GeV/#it{c}, |#it{#eta}| < %.0f: %d", kAnaPtMin, kAnaEtaMax, nCand));
+  p.info.push_back(a >= 0 ? "Shown: highest leading particle" : "No analysis jet");
 
-  const auto match = MatchJets(truth, sig, reco);
-  std::vector<int> rankOf(reco.jets.size(), -1), shade(reco.jets.size(), -1), ownerJet(reco.tracks.size(), -1);
-  for (size_t r = 0; r < sig.size(); ++r)
-    if (match[r] >= 0) rankOf[match[r]] = static_cast<int>(r);
+  int rank = -1;
+  double best = kMatchR;
+  if (a >= 0)
+    for (size_t r = 0; r < sig.size(); ++r) {
+      const double d = truth.jets[sig[r]].delta_R(reco.jets[a]);
+      if (d < best) {
+        best = d;
+        rank = static_cast<int>(r);
+      }
+    }
 
-  std::vector<int> ana;
-  for (size_t j = 0; j < reco.jets.size(); ++j)
-    if (reco.jets[j].pt() >= kAnaPtMin && std::abs(reco.jets[j].eta()) < kAnaEtaMax) ana.push_back(static_cast<int>(j));
-  int nUE = 0;
-  for (int j : ana) {
-    for (const auto &k : reco.jets[j].constituents()) ownerJet[k.user_index()] = j;
-    if (rankOf[j] >= 0) continue;
-    std::vector<bool> taken(kNUEShades, false);
-    for (int i : ana)
-      if (shade[i] >= 0 && reco.jets[i].delta_R(reco.jets[j]) < 2.5 * kR) taken[shade[i]] = true;
-    shade[j] = static_cast<int>(std::find(taken.begin(), taken.end(), false) - taken.begin()) % kNUEShades;
-    ++nUE;
-  }
-
+  std::vector<bool> inJet(reco.tracks.size(), false);
+  if (a >= 0)
+    for (const auto &k : reco.jets[a].constituents()) inJet[k.user_index()] = true;
   auto *ue = NewTowers(p.tag + "_ue", TColor::GetColor(kSoftHex));
   auto *other = NewTowers(p.tag + "_other", TColor::GetColor(kHardHex));
-  std::vector<TH2D *> ueJet, jetHard, jetSoft;
-  for (int s = 0; s < kNUEShades; ++s) ueJet.push_back(NewTowers(Form("%s_uejet%d", p.tag.Data(), s), TColor::GetColor(kUEJetHex[s])));
-  for (size_t r = 0; r < sig.size(); ++r) {
-    jetHard.push_back(NewTowers(Form("%s_jet%zu_hard", p.tag.Data(), r), TColor::GetColor(kJetHex[r])));
-    jetSoft.push_back(NewTowers(Form("%s_jet%zu_soft", p.tag.Data(), r), Tint(kJetHex[r], 0.55)));
-  }
+  const char *hex = rank >= 0 ? kJetHex[rank] : kUEJetHex[0];
+  auto *jetHard = NewTowers(p.tag + "_jet_hard", TColor::GetColor(hex));
+  auto *jetSoft = NewTowers(p.tag + "_jet_soft", rank >= 0 ? Tint(hex, 0.55) : TColor::GetColor(hex));
   for (size_t k = 0; k < reco.tracks.size(); ++k) {
     const Track &t = reco.tracks[k];
-    const int j = ownerJet[k];
-    TH2D *h = j < 0 ? (t.soft ? ue : other)
-                    : rankOf[j] >= 0 ? (t.soft ? jetSoft[rankOf[j]] : jetHard[rankOf[j]]) : ueJet[shade[j]];
-    FillTower(h, t);
+    FillTower(inJet[k] ? (t.soft ? jetSoft : jetHard) : (t.soft ? ue : other), t);
   }
 
   p.layers.push_back({ue});
   p.layers.push_back({other});
-  for (auto *h : ueJet) p.layers.push_back({h});
-  bool anySoftInJets = false;
-  for (size_t r = 0; r < sig.size(); ++r) {
-    p.layers.push_back({jetSoft[r]});
-    const int j = match[r];
-    if (j < 0 || std::find(ana.begin(), ana.end(), j) == ana.end()) continue;
-    anySoftInJets = anySoftInJets || jetSoft[r]->GetEntries() > 0;
-    const TString label = nSoft == 0 ? TString(Form("Jet %zu: %.1f GeV/#it{c}", r + 1, reco.jets[j].pt()))
-                                     : TString(Form("Jet %zu: %.1f GeV/#it{c} (pp %.1f)", r + 1, reco.jets[j].pt(),
-                                                    truth.jets[sig[r]].pt()));
-    p.layers.push_back({jetHard[r], label, LeadingText(reco.jets[j], truth.jets[sig[r]])});
+  p.layers.push_back({jetSoft});
+  if (a >= 0) {
+    const auto &j = reco.jets[a];
+    if (rank >= 0) {
+      p.layers.push_back({jetHard, Form("Analysis jet: %.1f GeV/#it{c}", j.pt()),
+                          nSoft == 0 ? TString("") : TString(Form("pp jet %.1f GeV/#it{c}", truth.jets[sig[rank]].pt()))});
+      p.layers.push_back({jetHard, "", LeadingText(j, truth.jets[sig[rank]])});
+      if (nSoft > 0 && jetSoft->GetEntries() > 0) p.layers.push_back({jetSoft, "Lighter shade: UE in the jet"});
+    } else {
+      p.layers.push_back({jetSoft, Form("Analysis jet: %.1f GeV/#it{c}", j.pt()),
+                          Form("UE only: no pp jet > %.0f at #DeltaR < %.1f", kJetPtMin, kMatchR)});
+      p.layers.push_back({jetHard, "", LeadingLabel(LeadingPt(j))});
+    }
   }
-  if (nUE > 0)
-    p.layers.push_back({ueJet[0], Form("UE jets (no pp-jet match): %d", nUE),
-                        Form("no pp jet > %.0f GeV/#it{c} at #DeltaR < %.1f", kJetPtMin, kMatchR)});
-  if (anySoftInJets) p.layers.push_back({jetSoft[0], "Lighter shade: UE in the jet"});
   p.layers.push_back({other, "Other hard-event particles"});
   if (nSoft > 0) p.layers.push_back({ue, "Soft-event particles (UE)"});
   return p;
@@ -468,11 +479,10 @@ void DrawPanel(TPad *pad, const Panel &p, double zMax)
   legend->SetTextFont(43);
   StyleLegend(legend, "", kTextPx);
   legend->SetMargin(0.12);
-  for (const auto &l : p.layers)
-    if (!l.label.IsNull()) {
-      legend->AddEntry(l.h, l.label, "f");
-      if (!l.sub.IsNull()) legend->AddEntry(static_cast<TObject *>(nullptr), "#color[" + TString::Itoa(kGray + 2, 10) + "]{" + l.sub + "}", "");
-    }
+  for (const auto &l : p.layers) {
+    if (!l.label.IsNull()) legend->AddEntry(l.h, l.label, "f");
+    if (!l.sub.IsNull()) legend->AddEntry(static_cast<TObject *>(nullptr), "#color[" + TString::Itoa(kGray + 2, 10) + "]{" + l.sub + "}", "");
+  }
   legend->Draw();
 
   pad->Modified();
