@@ -127,14 +127,16 @@ It supersedes `bdt_residual.py` and `train_vae.py`, which use the generator-leve
 predict the embedded jet pT.
 
 The analysis note (`docs/analysis_note/analysis_note.tex`) describes the ML-embedding study with every step, cut,
-formula and model: `python docs/analysis_note/make_tables.py` copies the latest
+formula and model. Since 2026-12-03 it lives in its own repository, `nepeivodaRS/alice-ml-analysis-note` (private,
+linked to Overleaf), cloned into `docs/analysis_note/` (ignored here):
+`git clone https://github.com/nepeivodaRS/alice-ml-analysis-note docs/analysis_note`. `python docs/analysis_note/make_tables.py` copies the latest
 figures and numbers from `output/`, then `latexmk -pdf analysis_note.tex` in `docs/analysis_note/`. The full note on
 the inverse study is the version at commit 723f5d4. The bibliography follows the thesis workflow: Zotero is the source
 of truth, and `docs/analysis_note/references.bib` is the Better BibLaTeX auto-export of the Zotero collection
 `ALICE-ML - jet embedding surrogate/workflow/cited` (do not edit it by hand; add a reference to that collection and
 cite its citation key). `bibstyle.tex` holds the biblatex setup copied from the thesis.
 
-The datasets currently in `pp_simulations/` (`ml_dataset{20,60,100}.root`) predate the `pt_soft_sum_R06` branch, so `bdt_residual.py` and `train_vae.py` need a regenerated dataset (step 2). `ml/legacy/train_nn.py` runs on the old files.
+The 13.6 TeV datasets `ml_dataset{20,60,100}.root` were deleted on 2026-12-03; `bdt_residual.py` and `train_vae.py` need a regenerated dataset (step 2). `ml/legacy/train_nn.py` runs on the old files.
 
 Every Python script accepts `--input`, `--tree`, `--outdir`, `--max-entries`, `--seed`, `--show` (`-h` for help). Plots go to `--outdir` as PNG; `--show` opens windows.
 

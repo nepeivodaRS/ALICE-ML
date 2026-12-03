@@ -39,3 +39,7 @@ __pycache__/
 *.pyc
 .ipynb_checkpoints/
 .venv/
+
+# Analysis note: its own repository (github.com/nepeivodaRS/alice-ml-analysis-note, linked to Overleaf),
+# cloned here so that docs/analysis_note/make_tables.py finds output/
+docs/analysis_note/
