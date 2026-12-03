@@ -54,27 +54,52 @@ def make_all(outdir, show=False):
     def bin_label(i):
         return rf"${PT_BINS[i]:.0f} \leq p_\mathrm{{T}}^\mathrm{{pp}} < {PT_BINS[i + 1]:.0f}$ GeV/$c$"
 
-    # 1. y distributions in pT_pp bins
+    # 1. y distributions in pT_pp bins, each with the ratio of every model to the embedding below it
     ncol = (nb + 1) // 2
-    fig, axs = ps.figure(2, ncol, 3.5, sharex=True)
-    edges = np.arange(-40, 60.5, 1.5)
-    for i, ax in enumerate(axs.flat):
+    fig = plt.figure(figsize=(ps.TEXTWIDTH, 5.6))
+    outer = fig.add_gridspec(2, ncol)
+    # y range from the embedded tails, in steps of 5 GeV/c
+    lo = 5 * np.floor(np.quantile(y_te, 0.0005) / 5) - 5
+    hi = 5 * np.ceil(np.quantile(y_te, 0.9995) / 5) + 5
+    for i in range(2 * ncol):
+        sub = outer[i // ncol, i % ncol].subgridspec(2, 1, height_ratios=[2.6, 1], hspace=0.05)
+        ax = fig.add_subplot(sub[0])
+        axr = fig.add_subplot(sub[1], sharex=ax)
         if i >= nb:
             ax.axis("off")
+            axr.axis("off")
             continue
         s = (pt_te >= PT_BINS[i]) & (pt_te < PT_BINS[i + 1])
+        # ratio in bins of 3 to 7.5 GeV/c (wider for fewer jets), shown where the embedding has at least 15 jets;
+        # the distributions above use half that bin width
+        w = 1.5 * np.clip(np.round(120 / np.sqrt(s.sum())), 2, 5)
+        edges = np.arange(lo, hi + w / 4, w / 2)
         ax.hist(y_te[s], edges, density=True, histtype="stepfilled", color="0.82", label=NAME["embedding"])
+        r_edges = np.arange(lo, hi + w / 2, w)
+        n_emb = np.histogram(y_te[s], r_edges)[0].astype(float)
+        ok = n_emb >= 15
+        n_div = np.where(ok, n_emb, np.nan)
+        # band: expected +-1 sigma spread of the ratio for a model equal to the embedding (one sample per test jet)
+        rel = np.sqrt(2 / n_div)
+        axr.stairs(1 + rel, r_edges, baseline=1 - rel, fill=True, color="0.82", lw=0)
+        axr.axhline(1, color="k", lw=0.6)
         for m in HIST_M:
             ax.hist(gen[m][s], edges, density=True, histtype="step", color=COLOR[m], lw=0.9, label=NAME[m])
+            axr.stairs(np.histogram(gen[m][s], r_edges)[0] / n_div, r_edges, color=COLOR[m], lw=0.9)
         ax.set_yscale("log")
         ax.set_ylim(2e-5, 0.6)
-        ax.set_xlim(-40, 60)
+        ax.set_xlim(lo, hi)
+        ax.xaxis.set_major_locator(plt.MultipleLocator(20))
+        axr.set_ylim(0.4, 1.6)
+        axr.set_yticks([0.5, 1, 1.5])
+        ax.tick_params(labelbottom=False)
         ps.corner_text(ax, f"{PT_BINS[i]:.0f}\u2013{PT_BINS[i + 1]:.0f} GeV/$c$\n{s.sum()} jets", "upper right")
         if i % ncol == 0:
             ax.set_ylabel("probability density")
-        if i >= ncol:
-            ax.set_xlabel(r"$y$ " + ps.GEV)
-    ps.legend_below(fig)
+            axr.set_ylabel("model / emb.")
+        if i >= ncol or i + ncol >= nb:
+            axr.set_xlabel(r"$y$ " + ps.GEV)
+    ps.legend_below(fig, *fig.axes[0].get_legend_handles_labels())
     save(fig, "y_in_pt_bins")
 
     # 2. moments and distances against pT_pp
@@ -194,9 +219,11 @@ def make_all(outdir, show=False):
 
     # 6b. decomposition of the embedded response
     fig, axs = ps.figure(1, 2, 2.6)
-    CC = {"bkg": ("#0072B2", r"soft $p_\mathrm{T}$ in the jet $-\,\rho_\mathrm{bkg}A$"),
+    CC = {"bkg": ("#0072B2", r"background in the jet $\Sigma_\mathrm{soft}-\rho_\mathrm{bkg}A$"),
+          "vecsum": ("#CC79A7", r"vector sum $p_\mathrm{T}^\mathrm{raw}-\Sigma_\mathrm{soft}-\Sigma_\mathrm{pp}$"),
           "rhoshift": ("#E69F00", r"$\rho$ shift $-(\rho-\rho_\mathrm{bkg})A$"),
-          "hard": ("#009E73", r"hard $p_\mathrm{T}$ in the jet $-\,p_\mathrm{T}^\mathrm{pp}$")}
+          "lost": ("#009E73", r"lost pp-jet $p_\mathrm{T}$: $\Sigma_\mathrm{pp}-p_\mathrm{T}^\mathrm{pp}$")}
+    CC = {c: v for c, v in CC.items() if c in met["decomposition"]}
     for k, key in enumerate(("median", "width")):
         axs[k].plot(ptc, [v[key] for v in met["embedding"]["vs_pt"]], "k-o", lw=1.6, label=r"total $y$ (embedding)")
         for c, (col, lab) in CC.items():

@@ -47,7 +47,7 @@ int main(int argc, char* argv[]) {
 
   // Set up pbpb  beams, enable photoproduction
   pythia.readString("Beams:frameType = 1");
-  pythia.readString("Beams:eCM=13600");
+  pythia.readString("Beams:eCM=5360");  // Pb-Pb energy of Run 3 (was 13600 before 2026-12-03)
   pythia.readString("Beams:idA =2212");
   pythia.readString("Beams:idB = 2212");
  // pythia.readString("HeavyIon:mode =2");

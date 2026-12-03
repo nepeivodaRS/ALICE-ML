@@ -5,7 +5,7 @@ Goal (from `Presentations/local-presentation-any.pdf`): model the jet response, 
 ## Pipeline
 
 ```
- sim/pp_hard.cc  (HardQCD, pTHat > 40 GeV, 13.6 TeV)      sim/pp_soft.cc (SoftQCD:nonDiffractive)
+ sim/pp_hard.cc  (HardQCD, pTHat > 40 GeV, 5.36 TeV)      sim/pp_soft.cc (SoftQCD:nonDiffractive)
         |                                                      |
         v                                                      v
  pp_hard<timestamp>.root  tree "t", branch "events"     pp_soft<timestamp>.root
@@ -29,8 +29,8 @@ Goal (from `Presentations/local-presentation-any.pdf`): model the jet response, 
 
 ## Event model
 
-- **Hard event**: Pythia 8, pp at 13.6 TeV, `HardQCD:all`, pTHatMin = 40 GeV, random seed per run (`sim/pp_hard.cc`).
-- **Soft event**: Pythia 8, pp at 13.6 TeV, `SoftQCD:nonDiffractive` (`sim/pp_soft.cc`, otherwise identical to `pp_hard.cc`).
+- **Hard event**: Pythia 8, pp at 5.36 TeV (13.6 TeV before 2026-12-03), `HardQCD:all`, pTHatMin = 40 GeV, random seed per run (`sim/pp_hard.cc`).
+- **Soft event**: Pythia 8, pp at 5.36 TeV, `SoftQCD:nonDiffractive` (`sim/pp_soft.cc`, otherwise identical to `pp_hard.cc`).
 - **"Particles"**: every final-state particle (`RootTrack::init`, `sim/hera.h:50`), with no charge, eta or pT selection. Neutrinos included.
 - **Mixed event**: hard event + the next N soft events read sequentially from the soft file, with wrap-around. N = 20, 60, 100 in the existing datasets. The names `PbPb...` refer to this mixed pp + N soft events, not to real Pb-Pb.
 

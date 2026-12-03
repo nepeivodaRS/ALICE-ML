@@ -569,14 +569,21 @@ for name in MODELS:
         m["ks_vs_pt"].append(float(ks_2samp(y_te[s], g[s]).statistic) if ok else float("nan"))
     metrics[name] = m
 
-# what the response is made of (embedding only): y = background in the cone + rho shift + reclustering of the hard event
-#   bkg     = soft pT clustered into the jet - rho_bkg * A   (what a random cone measures)
-#   rhoshift = -(rho - rho_bkg) * A                          (rho of the combined event also sees the hard event)
-#   hard    = pT_raw - soft pT in the jet - pT_pp            (hard-event pT gained or lost by the embedded jet)
+# what the response is made of (embedding only), with S = scalar soft pT in the jet and K = scalar pT of the pp jet's
+# own particles that are still in the embedded jet (Sigma_soft and Sigma_pp in the note):
+#   y = bkg + vecsum + rhoshift + lost
+#   bkg      = S - rho_bkg * A                    (what a random cone measures)
+#   vecsum   = pT_raw - S - K                     (the jet pT is a vector sum: background particles spread over the
+#                                                  cone add only ~98% of their scalar pT; plus hard-event particles
+#                                                  from outside the pp jet that the embedded jet gains)
+#   rhoshift = -(rho - rho_bkg) * A               (rho of the combined event also sees the hard event)
+#   lost     = K - pT_pp                          (pp-jet particles that end up outside the embedded jet)
 area_te = d["area"][te_m]
+kept_te = d["shared_frac"][te_m] * pt_te
 comp = {"bkg": d["soft_pt_in_jet"][te_m] - d["rho_bkg"][te_m] * area_te,
+        "vecsum": d["pt_raw"][te_m] - d["soft_pt_in_jet"][te_m] - kept_te,
         "rhoshift": -(d["rho"][te_m] - d["rho_bkg"][te_m]) * area_te,
-        "hard": d["pt_raw"][te_m] - d["soft_pt_in_jet"][te_m] - pt_te}
+        "lost": kept_te - pt_te}
 metrics["decomposition"] = {k: [summary(v[(pt_te >= a) & (pt_te < b)]) for a, b in zip(PT_BINS[:-1], PT_BINS[1:])]
                             for k, v in comp.items()}
 metrics["decomposition"]["all"] = {k: summary(v) for k, v in comp.items()}

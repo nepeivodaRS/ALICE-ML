@@ -79,7 +79,7 @@ const double kLeadPtMin = 30.;  // leading hard jet pT >= 30 GeV/c ...
 const double kLeadEtaMax = 2.;  // ... and |eta| < 2, otherwise no soft events are consumed
 const double kMatchR = 0.2;
 const int kNSoft[3] = {20, 60, 100};
-const char *kSqrtS = "13.6";  // Beams:eCM in sim/pp_hard.cc and sim/pp_soft.cc; update if regenerated
+const char *kSqrtS = "5.36";  // Beams:eCM in sim/pp_hard.cc and sim/pp_soft.cc; update if regenerated
 
 // Display
 const double kEtaMax = 2.5;

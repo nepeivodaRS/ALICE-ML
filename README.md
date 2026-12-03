@@ -2,7 +2,7 @@
 
 Goal: model the jet response, pp jet pT -> pT of the same jet after embedding into a soft background, with ML (and later quantum ML), to build response matrices without embedding and to study unfolding. Method and first results: `Presentations/local-presentation-any.pdf` (ALICE weekly meeting, kept outside git).
 
-Hard Pythia 8 pp events (13.6 TeV, HardQCD) are mixed with N soft-QCD pp events (N = 20, 60, 100). Anti-kT R = 0.4 jets are clustered with FastJet before and after mixing and matched. XGBoost and a VAE + MLP model are compared with a cone estimate.
+Hard Pythia 8 pp events (5.36 TeV since 2026-12-03, before 13.6 TeV; HardQCD) are mixed with N soft-QCD pp events (N = 20, 60, 100). Anti-kT R = 0.4 jets are clustered with FastJet before and after mixing and matched. XGBoost and a VAE + MLP model are compared with a cone estimate.
 
 Toolchain: Pythia 8.317, FastJet 3.5.1, ROOT 6.30 (C++) for generation, jet finding, QA plots and event display; Python (uproot, scikit-learn, XGBoost, PyTorch) for ML.
 
